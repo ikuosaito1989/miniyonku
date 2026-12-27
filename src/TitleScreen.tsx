@@ -1,20 +1,30 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import garage from './assets/title/garage.svg';
 import machine from './assets/title/seiran-machine.webp';
 import './title.css';
 
-export function TitleScreen({ onStart }: { onStart: () => void }) {
+export function TitleScreen({ onStart,needsName,onName }: { onStart: () => void;needsName:boolean;onName:(name:string)=>void }) {
+  const [naming,setNaming]=useState(false),[name,setName]=useState('朝倉 湊'),[burst,setBurst]=useState(false);
+  const pvDialog = useRef<HTMLDialogElement>(null);
+  const pvVideo = useRef<HTMLVideoElement>(null);
+  const timer=useRef<ReturnType<typeof setTimeout>|null>(null),starting=useRef(false);
+  const start=()=>{
+    if(starting.current||naming)return;
+    starting.current=true;setBurst(true);
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    timer.current=setTimeout(()=>{timer.current=null;starting.current=false;setBurst(false);if(needsName)setNaming(true);else onStart();},reduced?0:650);
+  };
   const startButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    startButton.current?.focus();
     const startWithZ = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === 'z' && document.activeElement === startButton.current) {
-        event.preventDefault();onStart();
+      if (event.key.toLowerCase() === 'z' && !naming && (document.activeElement === startButton.current||document.activeElement === document.body)) {
+        event.preventDefault();start();
       }
     };
     window.addEventListener('keyup', startWithZ);
     return () => window.removeEventListener('keyup', startWithZ);
-  }, [onStart]);
+  }, [onStart,needsName,naming]);
+  useEffect(()=>()=>{if(timer.current!==null)clearTimeout(timer.current);},[]);
 
   return <section className="title-screen" aria-labelledby="game-title">
     <div className="title-artboard">
@@ -35,10 +45,22 @@ export function TitleScreen({ onStart }: { onStart: () => void }) {
         <p className="title-tagline">走れ、きみだけの一台。</p>
       </div>
       <img className="title-machine" src={machine} alt="青と白のボディに金色のラインが入ったセイラン" fetchPriority="high"/>
-      <button className="title-start" aria-label="ゲーム開始" ref={startButton} onClick={onStart}>
+      <button className={`title-start${burst?' title-start-burst':''}`} aria-label="ゲーム開始" aria-disabled={burst} ref={startButton} onClick={start}>
         <span className="title-start-coins" aria-hidden="true">{'START'.split('').map((letter,i)=><span key={i}>{letter}</span>)}</span>
         <span className="title-start-caption">ゲーム開始</span>
       </button>
+      {naming&&<div className="title-name-scrim"><form className="title-name" onSubmit={event=>{event.preventDefault();const value=name.trim();if(!value)return;onName(value);setNaming(false);onStart();}}><h2>名前を決めよう</h2><p>レースやオンライン記録に表示されます。</p><label>プレイヤー名<input autoFocus value={name} maxLength={24} onChange={event=>setName(event.target.value)} /></label><div><button type="submit" disabled={!name.trim()}>この名前で始める</button><button type="button" onClick={()=>setNaming(false)}>戻る</button></div></form></div>}
+      <button className="title-pv-button" onClick={() => {
+        pvDialog.current?.showModal();
+        void pvVideo.current?.play().catch(() => {});
+      }}>▶ PVを見る</button>
+      <dialog className="title-pv-dialog" ref={pvDialog} aria-label="セイラン プロモーション動画" onClose={() => {
+        pvVideo.current?.pause();
+        if (pvVideo.current) pvVideo.current.currentTime = 0;
+      }}>
+        <button autoFocus onClick={() => pvDialog.current?.close()}>閉じる</button>
+        <video ref={pvVideo} controls playsInline preload="none" src="/media/seiran-pv.mp4" />
+      </dialog>
       <footer className="title-footer"><span>CHIBI 4WD · SEIRAN</span><small>進行はこのブラウザに自動保存されます</small></footer>
     </div>
   </section>;

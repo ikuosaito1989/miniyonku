@@ -1,0 +1,23 @@
+.world-transition-loading{position:absolute;z-index:100;inset:0;display:grid;place-items:center;padding:max(24px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));background:radial-gradient(ellipse at 50% 42%,#29454b 0,#172b31 58%,#101e25 100%);color:#f2e8ca;animation:world-loading-in .16s ease-out both}
+.world-transition-loading-fullscreen{position:fixed;z-index:2000}
+.world-transition-card{width:min(100%,390px);min-height:330px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:26px 28px;border:3px ridge #b7c3af;background:linear-gradient(145deg,#213c46ed,#172d38f5);box-shadow:0 12px 36px #08151aa3,inset 0 0 0 1px #738e8170;text-align:center}
+.world-transition-kicker,.world-transition-card small{font-family:monospace;font-size:11px;letter-spacing:3px;color:#c1b17b}
+.world-transition-runway{position:relative;isolation:isolate;width:min(76vw,290px);height:150px;display:block;overflow:hidden;border-bottom:3px solid #7b927d;background:linear-gradient(180deg,#152a33 0 63%,#293d40 64% 84%,#1a2c33 85%);}
+.world-transition-runway::before{content:"";position:absolute;left:0;right:0;bottom:28px;height:3px;background:#d6c27b;opacity:.85;}
+.world-transition-runway::after{content:"";position:absolute;left:0;right:0;bottom:11px;height:5px;background:repeating-linear-gradient(90deg,transparent 0 13px,#d8d0a5 13px 28px,transparent 28px 45px);animation:world-loading-road .56s linear infinite;}
+.world-transition-runway img{position:absolute;z-index:1;left:0;top:0;width:100%;height:calc(100% + 10px);object-fit:contain;filter:drop-shadow(0 12px 6px #07151dc9);transform-origin:center;animation:world-loading-drive 2.35s linear infinite;}
+.world-transition-card strong{font-size:18px;letter-spacing:1px;color:#fff0c5}
+.world-transition-progress{width:min(100%,230px);height:7px;overflow:hidden;border:1px solid #8f9b89;background:#12242c}
+.world-transition-progress i{display:block;width:38%;height:100%;background:linear-gradient(90deg,#c5a85f,#fff0b1,#c5a85f);box-shadow:0 0 12px #f5db8b;animation:world-loading-progress 1.15s ease-in-out infinite}
+.world-transition-loading-compact .world-transition-card{width:min(100%,300px);min-height:225px;gap:10px;padding:14px 18px}
+.world-transition-loading-compact .world-transition-runway{width:min(62vw,200px);height:100px}
+.world-transition-loading-inline{position:relative;inset:auto;min-height:135px;padding:10px;background:transparent;animation:none}
+.world-transition-loading-inline .world-transition-card{width:100%;min-height:120px;gap:6px;padding:6px;border:0;background:transparent;box-shadow:none}
+.world-transition-loading-inline .world-transition-runway{width:min(44vw,118px);height:64px}
+.world-transition-loading-inline .world-transition-kicker,.world-transition-loading-inline .world-transition-card small{font-size:8px;letter-spacing:1px}
+.world-transition-loading-inline .world-transition-card strong{font-size:13px}
+@keyframes world-loading-drive{from{transform:translateX(125%) scaleX(-1) translateY(0)}50%{transform:translateX(0) scaleX(-1) translateY(-3px)}to{transform:translateX(-125%) scaleX(-1) translateY(0)}}
+@keyframes world-loading-road{to{background-position:45px 0}}
+@keyframes world-loading-progress{0%{transform:translateX(-110%)}100%{transform:translateX(370%)}}
+@keyframes world-loading-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.world-transition-loading,.world-transition-runway img,.world-transition-runway::after,.world-transition-progress i{animation-duration:5s}}

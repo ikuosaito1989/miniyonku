@@ -1,3 +1,6 @@
+import {machineSurfaceDetails} from './MachineSurfaceDetail';
+import {machineFineDetails} from './MachineFineDetail';
+import {finishMachineMaterials} from './modelFinish';
 import {parts} from '../data/parts';
 import { buildTowaBody, buildKoyaBody } from './LegendBodies';
 import {buildKuroiwaBody} from './KuroiwaBody';
@@ -7,6 +10,8 @@ import { buildKazamiBody } from './KazamiBody';
 import { buildSeiranBody } from './SeiranBody';
 import { challenger } from '../data/challenger';
 import * as THREE from 'three';
+import {addCraftDetails} from './CraftBody';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Equipment } from '../data/machine';
 import type { Entrant } from '../data/rivals';
 import { bodyDesign } from '../data/bodies';
@@ -55,14 +60,17 @@ function lowWedgeShell(sections:number[][],color:number,shininess=85){
 }
 
 export function buildRaceMachineModel(racer:Pick<Entrant,'id'|'color'|'equipment'|'bodyPaint'>){
- return buildMachineModel(racer.color,racer.equipment,racer.id===challenger.id?'kuroiwa':racer.id!=='player'&&racer.id!=='riku'&&racer.id!=='jin'&&!racer.id.startsWith('legend-')?'mob-kei':'stock',racer.id==='player'?racer.bodyPaint:undefined);
+ const appearance=racer.id===challenger.id?'kuroiwa':racer.id==='player'||racer.id==='jin'||racer.id.startsWith('legend-')?'stock':'mob-kei';
+ // セイランは主人公専用。NPCが記録装備などで参照しても、レース画面ではモブ車体を描く。
+ const equipment=appearance==='mob-kei'&&racer.equipment.body==='body-champion'?{...racer.equipment,body:'body-proto'}:racer.equipment;
+ return buildMachineModel(racer.color,equipment,appearance,racer.id==='player'?racer.bodyPaint:undefined);
 }
 
 export function buildMachineModel(racerColor:number,equipment:Equipment,appearance:'stock'|'mob-kei'|'kuroiwa'='stock',bodyPaint?:number){
   const original=bodyDesign(equipment.body);
   // コハクK660と通常NPCは同じ素朴な軽ワゴンの造形を使う。性能データは変更しない。
   const isKuroiwa=appearance==='kuroiwa';
-  const isMob=!isKuroiwa&&(original.id==='body-stream'||appearance==='mob-kei')&&original.id!=='body-champion'&&!original.id.startsWith('body-legend-');
+  const isMob=!isKuroiwa&&(original.id==='body-stream'||appearance==='mob-kei')&&!original.id.startsWith('body-legend-');
   const design=isMob?{...original,shape:'kei' as const,silhouette:undefined,width:.056,cabinHeight:.042,cabinFront:.041,cabinRear:-.092}:original;
   // 3Dプレビューはボディ固有色、レース中はレーサーごとの塗色を使う。
   const isStarter=design.silhouette==='starter-wedge',isChampion=design.silhouette==='champion-aero',isKazami=design.id==='body-legend-flow',isHino=design.id==='body-legend-wedge',isTowa=design.id==='body-legend-towa',isKoya=design.id==='body-legend-muscle';
@@ -93,7 +101,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     :[[-.128,.035,.012],[-.116,w*.85,.016],[-.08,w,.02],[0,w,.021],[.08,w*.97,.018],[.117,w*.83,.014],[.132,.026,.009]];
   if(!isChampion&&!isKazami&&!isHino&&!isTowa&&!isKoya&&!isKuroiwa){
     const body=isMob
-      ?new THREE.Mesh(new THREE.BoxGeometry(.112,.035,.24),new THREE.MeshPhongMaterial({color,shininess:12}))
+      ?new THREE.Mesh(new RoundedBoxGeometry(.112,.035,.24,2,.0025),new THREE.MeshPhongMaterial({color,shininess:12}))
       :isStarter
       ?lowWedgeShell([[-.137,.043,.045,.053,.067],[-.119,.064,.045,.056,.071],[-.092,.074,.045,.057,.072],[-.065,.071,.045,.056,.07],[-.02,.064,.045,.054,.067],[.035,.061,.045,.053,.065],[.077,.057,.045,.052,.062],[.105,.047,.045,.051,.06],[.132,.027,.046,.05,.057],[.145,.004,.048,.05,.053]],color)
       :shell(sections,color,boxy);
@@ -101,7 +109,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     body.name='body-shell';car.add(body);
     const rear=design.cabinRear,front=design.cabinFront,height=design.cabinHeight;
     const canopy=isMob
-      ?new THREE.Mesh(new THREE.BoxGeometry(.099,.046,.142),new THREE.MeshPhongMaterial({color:0x35494e,shininess:18}))
+      ?new THREE.Mesh(new RoundedBoxGeometry(.099,.046,.142,2,.002),new THREE.MeshPhongMaterial({color:0x35494e,shininess:18}))
       :isStarter
       ?lowWedgeShell([[-.091,.004,.067,.071,.072],[-.078,.026,.067,.078,.087],[-.054,.036,.067,.081,.091],[-.018,.037,.067,.081,.091],[.014,.031,.066,.078,.086],[.04,.019,.064,.071,.077],[.051,.002,.063,.066,.067]],0x193b52,52)
       :shell([[rear-.014,.002,.001],[rear,w*.68,height*.72],[rear+.02,w*.7,height],[front-.015,w*.65,height],[front+.022,w*.7,.002],[front+.028,.002,.001]],0x193b52,boxy);
@@ -109,7 +117,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     else if(!isStarter&&!isChampion)canopy.position.y=.018;
     canopy.name='cabin-glass';car.add(canopy);
     if(!isStarter&&!isChampion){
-      const roof=isMob?new THREE.Mesh(new THREE.BoxGeometry(.108,.005,.152),new THREE.MeshPhongMaterial({color,shininess:12})):shell([[rear+.005,.003,.001],[rear+.02,w*.7,.002],[front-.017,w*.65,.002],[front-.012,.003,.001]],color,boxy);
+      const roof=isMob?new THREE.Mesh(new RoundedBoxGeometry(.108,.005,.152,2,.0015),new THREE.MeshPhongMaterial({color,shininess:12})):shell([[rear+.005,.003,.001],[rear+.02,w*.7,.002],[front-.017,w*.65,.002],[front-.012,.003,.001]],color,boxy);
       if(isMob)roof.position.set(0,.12,-.024);else roof.position.y=.022+height;roof.name='roof';car.add(roof);
     }else if(isStarter){
       // 小さな赤いルーフパネルで、窓とボンネットをはっきり分ける。
@@ -264,7 +272,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     }else if(accessoryId==='accessory-stabilizer'){
       add(new THREE.BoxGeometry(.13,.006,.018),partMaterial(accessoryId,70),0,.027,-.07).name='low-stabilizer-bar';
       for(const side of [-1,1])add(new THREE.CylinderGeometry(.006,.006,.012,12),partAccent(accessoryId,80),side*.064,.034,-.07).name='low-stabilizer-end';
-    }else if(/support|drive|bearing/.test(accessoryId)){
+    }else if(/support|drive|bearing|brace/.test(accessoryId)){
       for(const side of [-1,1])add(new THREE.BoxGeometry(.008,.012,.11),partMaterial(accessoryId,75),side*.07,.031,0).name='underbody-support';
     }
     for(const item of car.children.slice(accessoryStart)){item.userData.partId=accessoryId;item.userData.equipmentSlot=['accessory','accessory2','accessory3'][accessoryIndex];}
@@ -344,5 +352,9 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
   }
   car.userData.rotatingWheels=rotatingWheels;car.userData.rotatingRollers=rotatingRollers;
   car.userData.rearSlideCarriages=slideCarriages;
+  machineFineDetails(car,frontMotor);
+  addCraftDetails(car,equipment.body,equipment.chassis);
+  finishMachineMaterials(car);
+  machineSurfaceDetails(car);
   car.scale.setScalar(.85);return car;
 }

@@ -1,18 +1,32 @@
-import {raceVenueScenery} from './RaceVenueScenery';
+import {isMasterCourse} from '../data/masterCourses';
+import {buildStartMarshal} from './StartMarshal';
+import {withMobRivals} from './mobRace';
+import {VenueAnimation} from './VenueAnimation';
+import {raceCourseDetails} from './RaceCourseDetails';
+import {courseRailColorAt,pavedCourseColors} from './coursePalette';
+import {courseRenderSamples} from './courseRenderSamples';
+import {isPracticeCourse} from '../data/practiceCourses';
+import {physicalRenderer,modelLighting} from './sceneLighting';
+import {RaceShadows} from './RaceShadows';
+import {disposeSceneResources} from './modelFinish';
+import {withOnlineRivals} from './onlineRace';
+import type {OnlineRecord} from './onlineRecords';
+import {raceVenueScenery,setVenueOverviewDetail} from './RaceVenueScenery';
 import {animateRunningGear,handlingProfile,handlingPose} from './raceMotion';
 import { studioEnvironment } from './studioEnvironment';
 import { lappedPose, lappedPresentationSeconds } from './lappedPresentation';
 import { raceIntroDuration, raceIntroTiming, raceIntroAt, stepRaceIntro, type RaceIntro } from './raceIntro';
 import * as THREE from 'three';
 import { buildRaceMachineModel } from './MachineModel';
+import { batchRaceWheelSpokes } from './raceMachineBatch';
 import { freshCondition, type MachineCondition } from './condition';
 import { compactDevice, raceRenderSize } from '../data/display';
 import { getCircuitTrack, type CircuitId, type CircuitTrack } from '../data/circuit';
 import type { Equipment } from '../data/machine';
 import { FIXED_STEP } from './driving';
 import { canViewRaceResults, completeRaceAfterPlayerFinish, createRaceState, launchPlayer, startRace, stepRace, type RaceState, type RaceChallenge } from './race';
-import {overviewFrame,overviewViewportFrame,overviewCarScale} from './overviewCamera';
-import { raceCamera, type TrialCamera } from '../data/raceCamera';
+import {overviewFrame,overviewViewportFrame,overviewCarScale,raceCameraFar} from './overviewCamera';
+import { defaultRaceZoom, raceCamera, raceZoomSteps } from '../data/raceCamera';
 import { createFinishPresentation, finishTrackDistance, finishSequence, shouldUseFinishCamera, stepFinishPresentation, type FinishPresentation } from './finishPresentation';
 import { RaceAudio } from './RaceAudio';
 
@@ -20,22 +34,39 @@ export type { TrialCamera } from '../data/raceCamera';
 
 export class TrialRenderer {
   private renderer: THREE.WebGLRenderer;
-  private environment:THREE.WebGLRenderTarget;
+  private environment:THREE.WebGLRenderTarget|null=null;
+  private shadows!:RaceShadows;
+  private venueAnimation!:VenueAnimation;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-2,2,1,-1,0.01,1000);
   private cars = new Map<string,THREE.Group>();
   private state: RaceState;
   private playerMarker = new THREE.Mesh(new THREE.ConeGeometry(0.035,0.07,3),new THREE.MeshBasicMaterial({color:0xffe66b}));
-  private observer: ResizeObserver;
+  private observer: ResizeObserver|null=null;
+  private disposed=false;
+  private initialized=false;
+  private readonly preparationTimings={environment:0,venue:0,course:0,cars:0,firstRender:0};
+  private firstRenderPending=true;
+  readonly ready:Promise<void>;
   private frame = 0;
   private lastTime = 0;
   private accumulator = 0;
   private lastReport = -1;
   private lappedAges=new Map<string,number>();
+  private crashAges=new Map<string,number>();
   private introFrame:ReturnType<typeof overviewFrame>|null=null;
   private overviewFrame:ReturnType<typeof overviewFrame>|null=null;
   private overviewMarkers=new Map<string,THREE.Sprite>();
-  private cameraMode: TrialCamera = 'broadcast';
+  private scratchProjection=new THREE.Vector3();
+  private scratchSide=new THREE.Vector3();
+  private scratchUp=new THREE.Vector3();
+  private scratchForward=new THREE.Vector3();
+  private scratchBasis=new THREE.Matrix4();
+  private scratchRight=new THREE.Vector3();
+  private venue!:THREE.Group;
+  private cameraZoom=defaultRaceZoom;
+  private displayedCameraZoom=defaultRaceZoom;
+  private activeCamera:THREE.Camera=this.camera;
   private textures: THREE.Texture[] = [];
   private aspect = 1;
   private startShotBlend = 1;
@@ -47,44 +78,76 @@ export class TrialRenderer {
   private resetIntroClock=()=>{this.introLastTime=0;};
   private reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  constructor(private host: HTMLElement, private equipment: Equipment, private report: (state: RaceState) => void, private reportFinish:(state:FinishPresentation)=>void, private condition:MachineCondition=freshCondition, private seed=0x5eed,private challenge:RaceChallenge=false,private circuitId:CircuitId='leaf',private reportIntro:(intro:RaceIntro)=>void=()=>{},private bodyPaint:number|null=null) {
+  constructor(private host: HTMLElement, private equipment: Equipment, private report: (state: RaceState) => void, private reportFinish:(state:FinishPresentation)=>void, private condition:MachineCondition=freshCondition, private seed=0x5eed,private challenge:RaceChallenge=false,private circuitId:CircuitId='leaf',private reportIntro:(intro:RaceIntro)=>void=()=>{},private bodyPaint:number|null=null,onlineRecords:OnlineRecord[]|null=null,mobRace=false,private playerName?:string) {
     this.track=getCircuitTrack(circuitId);
-    this.state=createRaceState(equipment,seed,condition,challenge,circuitId,this.bodyPaint);
+    this.state=createRaceState(equipment,seed,condition,challenge,circuitId,this.bodyPaint,this.playerName);
+    if(onlineRecords)this.state=withOnlineRivals(this.state,onlineRecords);
+    else if(mobRace)this.state=withMobRivals(this.state);
     this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
     this.renderer.setPixelRatio(1);
     this.renderer.setClearColor((challenge==='official'||challenge==='time-attack')?0x344d5b:0x315b2a);
-    this.renderer.outputColorSpace=THREE.SRGBColorSpace;
-    this.environment=studioEnvironment(this.renderer);this.scene.environment=this.environment.texture;
+    physicalRenderer(this.renderer);
     this.renderer.domElement.style.width='100%';
     this.renderer.domElement.style.height='100%';
     host.append(this.renderer.domElement);
-    this.scene.add(new THREE.HemisphereLight(0xe4efff,0x45653b,2));
-    const sun=new THREE.DirectionalLight(0xffffff,1.3);sun.position.set(-3,8,4);this.scene.add(sun);
+    this.playerMarker.rotation.z=Math.PI;this.scene.add(this.playerMarker);
+    this.audio=new RaceAudio();
+    this.ready=this.initialize();
+  }
+
+  private async yieldPreparation(){
+    await new Promise<void>(resolve=>setTimeout(resolve,0));
+    return !this.disposed;
+  }
+
+  private async initialize(){
+    if(!await this.yieldPreparation())return;
+    let started=performance.now();
+    this.environment=studioEnvironment(this.renderer);this.scene.environment=this.environment.texture;
+    this.preparationTimings.environment=performance.now()-started;
+    if(!await this.yieldPreparation())return;
+    started=performance.now();
+    const sun=modelLighting(this.scene);this.shadows=new RaceShadows(this.scene,sun,true);this.textures.push(this.shadows.texture);
     const grass=this.grassTexture();
-    const ground=new THREE.Mesh(new THREE.PlaneGeometry(this.track.open?600:Math.max(100,this.track.circuit.radiusX*2+40),this.track.open?600:Math.max(100,this.track.circuit.radiusZ*2+40)),new THREE.MeshLambertMaterial((challenge==='official'||challenge==='time-attack')?{color:0x7c928f}:{map:grass}));
-    ground.rotation.x=-Math.PI/2;ground.position.y=-0.025;this.scene.add(ground);
-    this.scene.add(raceVenueScenery(this.track,(challenge==='official'||challenge==='time-attack')));
-    this.buildTrack();this.buildObstacles();this.buildStart();
+    const groundSize=Math.max(this.track.open?600:100,this.track.circuit.radiusX*2+40,this.track.circuit.radiusZ*2+40);
+    grass.repeat.set(groundSize/1.5,groundSize/1.5);
+    const ground=new THREE.Mesh(new THREE.PlaneGeometry(groundSize,groundSize),new THREE.MeshStandardMaterial((this.challenge==='official'||this.challenge==='time-attack')?{color:0x7c928f,roughness:.86,envMapIntensity:.35}:{map:grass,roughness:1,envMapIntensity:.25}));
+    ground.rotation.x=-Math.PI/2;ground.position.y=-0.025;ground.receiveShadow=true;this.scene.add(ground);
+    const venue=this.venue=raceVenueScenery(this.track,(this.challenge==='official'||this.challenge==='time-attack'),isPracticeCourse(this.circuitId));this.scene.add(venue);this.venueAnimation=new VenueAnimation(venue);
+    this.preparationTimings.venue=performance.now()-started;
+    if(!await this.yieldPreparation())return;
+    started=performance.now();
+    this.buildTrack();this.scene.add(raceCourseDetails(this.track));this.buildObstacles();this.buildStart();this.venueAnimation.attachMarshal(this.scene);
+    this.preparationTimings.course=performance.now()-started;
     for(const racer of this.state.racers){
-      const car=buildRaceMachineModel(racer);car.userData.handling=handlingProfile(racer.equipment,racer.performance);this.cars.set(racer.id,car);this.scene.add(car);
+      if(!await this.yieldPreparation())return;
+      started=performance.now();
+      const car=buildRaceMachineModel(racer);batchRaceWheelSpokes(car);car.userData.handling=handlingProfile(racer.equipment,racer.performance);this.cars.set(racer.id,car);this.scene.add(car);this.shadows.add(racer.id,car);
       const canvas=document.createElement('canvas');canvas.width=144;canvas.height=54;
       const ctx=canvas.getContext('2d')!;ctx.fillStyle=racer.id==='player'?'#ffe16d':'#18293e';ctx.strokeStyle=racer.id==='player'?'#fff5d7':`#${racer.color.toString(16).padStart(6,'0')}`;ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(3,3,138,48,12);ctx.fill();ctx.stroke();
       ctx.font='bold 30px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=racer.id==='player'?'#18293e':'#fff4db';ctx.fillText(racer.id==='player'?'▼ 自分':racer.name.split(/[ 　]/).at(-1)!,72,28);
       const texture=new THREE.CanvasTexture(canvas);this.textures.push(texture);
       const marker=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthTest:false,depthWrite:false,transparent:true}));marker.renderOrder=100;marker.visible=false;marker.name=`overview-marker-${racer.id}`;this.overviewMarkers.set(racer.id,marker);this.scene.add(marker);
+      this.preparationTimings.cars+=performance.now()-started;
     }
-    this.playerMarker.rotation.z=Math.PI;this.scene.add(this.playerMarker);
-    this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.resize();
-    this.audio=new RaceAudio();
+    if(!await this.yieldPreparation())return;
+    this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(this.host);this.resize();
     document.addEventListener('visibilitychange',this.resetIntroClock);
+    this.initialized=true;
     this.report({...this.state});this.reportFinish(this.finishPresentation);this.reportIntro(this.intro);this.frame=requestAnimationFrame(this.animate);
+    // Keep the loading screen until the first scheduled draw has completed.
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
   }
 
   skipIntro(){
     if(this.intro.stage==='done')return;
     this.intro=raceIntroAt(raceIntroDuration);this.lastTime=0;this.accumulator=0;this.reportIntro(this.intro);
   }
+  replayIntro(){
+    this.intro=raceIntroAt(0);this.introLastTime=0;this.lastTime=0;this.accumulator=0;this.introFrame=null;this.reportIntro(this.intro);
+  }
   start(){
+    if(!this.initialized||this.disposed)return;
     if(this.intro.stage!=='done'){this.skipIntro();return;}
     this.audio.unlock();
     const previous=this.state;
@@ -94,7 +157,7 @@ export class TrialRenderer {
     this.audio.update(this.state);
     this.report({...this.state});
   }
-  setCamera(mode:TrialCamera){if(this.intro.stage==='done')this.cameraMode=mode;}
+  setCameraZoom(level:number){this.cameraZoom=THREE.MathUtils.clamp(Math.round(level),0,raceZoomSteps-1);}
   showResults(skipRetirementAnimation=false){
     const player=this.state.racers.find(r=>r.id==='player');
     if(!skipRetirementAnimation&&player?.driving.stopReason==='lapped'&&(this.lappedAges.get('player')??0)<lappedPresentationSeconds)return;
@@ -104,11 +167,26 @@ export class TrialRenderer {
     this.audio.update(this.state);
     this.report({...this.state});this.reportFinish(this.finishPresentation);
   }
+  skipRace(){
+    if(!this.initialized||this.disposed)return;
+    if(this.state.phase==='finished')return;
+    const finishDistance=this.track.circuitLength*(this.track.open?1:this.track.circuit.laps);
+    const skippedWinner=this.challenge===true?this.state.racers.findIndex(racer=>racer.id.startsWith('legend-')):0;
+    const racers=this.state.racers.map((racer,index)=>({
+      ...racer,
+      driving:{...racer.driving,status:'finished' as const,time:1+((index-skippedWinner+this.state.racers.length)%this.state.racers.length)*.25,distance:finishDistance,speed:0,stopReason:undefined},
+    }));
+    this.state={...this.state,phase:'finished',time:racers.at(-1)?.driving.time??1,playerStartOffset:0,falseStartPenalty:0,racers};
+    const arrivals=[...racers].sort((a,b)=>a.driving.time-b.driving.time).map(racer=>({id:racer.id,age:0,crossingTime:racer.driving.time}));
+    this.finishPresentation={stage:'results',arrivals,finalAge:3.8};
+    this.audio.update(this.state);
+    this.report({...this.state});this.reportFinish(this.finishPresentation);
+  }
   setSound(enabled:boolean,volume=0.35){this.audio.setVolume(volume);this.audio.setEnabled(enabled);}
   restart(){
     this.lappedAges.clear();
     for(const car of this.cars.values())delete car.userData.motionDistance;
-    this.state=createRaceState(this.equipment,this.seed,this.condition,this.challenge,this.circuitId,this.bodyPaint);this.accumulator=0;this.lastTime=0;this.lastReport=-1;this.cameraMode='broadcast';this.startShotBlend=1;
+    this.state=createRaceState(this.equipment,this.seed,this.condition,this.challenge,this.circuitId,this.bodyPaint,this.playerName);this.accumulator=0;this.lastTime=0;this.lastReport=-1;this.cameraZoom=defaultRaceZoom;this.displayedCameraZoom=defaultRaceZoom;this.startShotBlend=1;
     this.intro=raceIntroAt(0);this.introLastTime=0;this.reportIntro(this.intro);
     this.finishPresentation=createFinishPresentation();this.reportFinish(this.finishPresentation);
     this.report({...this.state});
@@ -125,57 +203,58 @@ export class TrialRenderer {
   private grassTexture(){
     const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;
     const context=canvas.getContext('2d')!;
-    context.fillStyle='#38772c';context.fillRect(0,0,64,64);
-    for(let y=0;y<64;y+=2)for(let x=0;x<64;x+=2){
-      const shade=(x*13+y*7)%19;
-      context.fillStyle=shade<5?'#3f802f':shade>14?'#316c27':'#39762b';context.fillRect(x,y,2,2);
+    context.fillStyle='#738064';context.fillRect(0,0,64,64);
+    for(let y=0;y<64;y++)for(let x=0;x<64;x++){
+      const n=(Math.imul(x+73,374761393)^Math.imul(y+41,668265263))>>>0;
+      context.fillStyle=['#768468','#6b7b5e','#7c886b','#718061','#6f7c60'][n%5];context.fillRect(x,y,1,1);
+      if(n%37===0){context.fillStyle='#8e9677';context.fillRect(x,y,1,2);}
     }
     const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
-    texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;
+    texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.anisotropy=Math.min(4,this.renderer.capabilities.getMaxAnisotropy());
     texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.repeat.set(80,80);
     this.textures.push(texture);return texture;
   }
   private mesh(geometry:THREE.BufferGeometry,color:number){
-    return new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({color,flatShading:true}));
+    return new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:.5,metalness:.04,envMapIntensity:.55}));
   }
   private buildTrack(){
     const {circuit,circuitLength,sampleLanePath}=this.track;
+    const wallTint=new THREE.Color(),surfaceTint=new THREE.Color(),samples=courseRenderSamples(this.track);
     for(let lane=0;lane<circuit.lanes;lane++){
       const vertices:number[]=[],indices:number[]=[],colors:number[]=[];
-      for(let i=0;i<=circuit.samples;i++){
+      for(let row=0;row<samples.length;row++){
+        const i=samples[row];
         const p=sampleLanePath(i/circuit.samples*circuitLength,lane);
-        for(const offset of [-circuit.laneWidth/2,circuit.laneWidth/2]){
-          vertices.push(p.x+p.sideX*offset,p.y+p.sideY*offset,p.z+p.sideZ*offset);
-          const surface=this.track.surfaceAt(i/circuit.samples*circuitLength);
-          const color=new THREE.Color(surface.roughness===0?(lane%2?0x8d91bb:0xaaaed0):surface.roughness>.8?0xd2b47a:0xad8d61);
-          color.multiplyScalar(.88+.12*Math.sin(i*13.7+lane*4.1)**2);colors.push(color.r,color.g,color.b);
+        const surface=this.track.surfaceAt(i/circuit.samples*circuitLength);
+        surfaceTint.setHex(surface.roughness===0?pavedCourseColors.white:surface.roughness>.8?0xd2b47a:0xad8d61).multiplyScalar(.88+.12*Math.sin(i*13.7+lane*4.1)**2);
+        for(const fraction of [-1,-.8,0,.8,1]){
+          const offset=fraction*circuit.laneWidth/2,height=.0025*Math.abs(fraction)**2;
+          vertices.push(p.x+p.sideX*offset+p.upX*height,p.y+p.sideY*offset+p.upY*height,p.z+p.sideZ*offset+p.upZ*height);
+          colors.push(surfaceTint.r,surfaceTint.g,surfaceTint.b);
         }
-        if(i<circuit.samples&&!this.track.isJumpGap((i+.5)/circuit.samples*circuitLength)){const a=i*2;indices.push(a,a+1,a+2,a+1,a+3,a+2);}
+        if(row<samples.length-1&&!this.track.isJumpGap((i+samples[row+1])/2/circuit.samples*circuitLength)){for(let col=0;col<4;col++){const a=row*5+col;indices.push(a,a+1,a+5,a+1,a+6,a+5);}}
       }
       const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.setIndex(indices);geometry.computeVertexNormals();
       if(circuit.surface.roughness>0)geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-      const mesh=this.mesh(geometry,circuit.surface.roughness>0?0xffffff:lane%2?0x8d91bb:0xaaaed0);mesh.material.vertexColors=circuit.surface.roughness>0;mesh.material.side=THREE.DoubleSide;this.scene.add(mesh);
+      const mesh=this.mesh(geometry,circuit.surface.roughness>0?0xffffff:pavedCourseColors.white);mesh.name=`course-running-surface-${lane}`;mesh.material.vertexColors=circuit.surface.roughness>0;mesh.material.side=THREE.DoubleSide;mesh.material.roughness=circuit.surface.roughness>0?.77:.36;mesh.material.metalness=0;mesh.material.envMapIntensity=.8;mesh.receiveShadow=true;this.scene.add(mesh);
       for(const side of [-1,1]){
       const offset=side*circuit.laneWidth/2;
-      const vertices:number[]=[],indices:number[]=[];
-      for(let i=0;i<=circuit.samples;i++){
-        const p=sampleLanePath(i/circuit.samples*circuitLength,lane);
-        for(const [delta,height] of [[-0.008,0],[0.008,0],[-0.008,0.055],[0.008,0.055]])vertices.push(p.x+p.sideX*(offset+delta)+p.upX*height,p.y+p.sideY*(offset+delta)+p.upY*height,p.z+p.sideZ*(offset+delta)+p.upZ*height);
-        if(i<circuit.samples&&!this.track.isJumpGap((i+.5)/circuit.samples*circuitLength)){const a=i*4;indices.push(a,a+4,a+2,a+2,a+4,a+6,a+1,a+3,a+5,a+3,a+7,a+5,a+2,a+6,a+3,a+3,a+6,a+7);}
+      const vertices:number[]=[],indices:number[]=[],colors:number[]=[];
+      for(let row=0;row<samples.length;row++){
+        const i=samples[row];
+        const distance=i/circuit.samples*circuitLength,p=sampleLanePath(distance,lane);wallTint.setHex(courseRailColorAt(this.track,distance,this.track.startDistance)??pavedCourseColors.white);
+        for(let vertex=0;vertex<7;vertex++)colors.push(wallTint.r,wallTint.g,wallTint.b);
+        // Six-sided rounded cap, extruded along the unchanged lane geometry.
+        for(const [delta,height] of [[-.008,0],[-.008,.048],[-.0057,.0537],[0,.056],[.0057,.0537],[.008,.048],[.008,0]])vertices.push(p.x+p.sideX*(offset+delta)+p.upX*height,p.y+p.sideY*(offset+delta)+p.upY*height,p.z+p.sideZ*(offset+delta)+p.upZ*height);
+        if(row<samples.length-1&&!this.track.isJumpGap((i+samples[row+1])/2/circuit.samples*circuitLength)){for(let face=0;face<6;face++){const a=row*7+face;indices.push(a,a+7,a+1,a+1,a+7,a+8);}}
       }
-      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.setIndex(indices);geometry.computeVertexNormals();
-      const rail=this.mesh(geometry,0xd7e5ed);rail.material.side=THREE.DoubleSide;this.scene.add(rail);
+      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();
+      const rail=this.mesh(geometry,0xffffff);rail.name=`course-rounded-rail-${lane}-${side}`;rail.material.vertexColors=true;rail.material.side=THREE.DoubleSide;rail.material.roughness=.32;rail.material.metalness=0;rail.material.envMapIntensity=.8;rail.receiveShadow=true;this.scene.add(rail);
       }
     }
   }
   private buildObstacles(){
     const {obstacles,circuit,circuitLength,sampleLanePath}=this.track;if(!obstacles&&!this.track.hasHills)return;
-    for(let d=0;d<circuitLength;d+=(this.circuitId==='forge'||this.circuitId==='zenith'?6:2.2))for(const lane of [0,4]){
-      if(this.track.isJumpGap(d))continue;
-      const p=sampleLanePath(d,lane);if(p.y<.18)continue;
-      const support=this.mesh(new THREE.BoxGeometry(.07,p.y,.07),0x5b7380);
-      support.position.set(p.x+p.tangentZ*(lane===0?-.15:.15),p.y/2,p.z-p.tangentX*(lane===0?-.15:.15));support.name='elevated-course-support';this.scene.add(support);
-    }
     for(const jump of this.track.jumps){
     for(let lane=0;lane<5;lane++)for(let i=0;i<4;i++){
       const p=sampleLanePath(jump.takeoff-.3-i*.42,lane),mark=this.mesh(new THREE.BoxGeometry(circuit.laneWidth*.65,.018,.09),i%2?0xf3a34e:0xffe8a1);
@@ -187,7 +266,7 @@ export class TrialRenderer {
     const {circuit,sampleCircuit,startDistance,sampleLanePath,startRampHeight}=this.track;
     const start=sampleCircuit(startDistance);
     const group=new THREE.Group();group.position.set(start.x,startRampHeight(0),start.z);group.rotation.y=Math.atan2(start.tangentX,start.tangentZ);
-    const colors=[0x5685ce,0xcf5263,0xd4b749,0x50a889,0xb17bcb];
+    const colors=this.track.circuit.surface.roughness>0?[0x5685ce,0xcf5263,0xd4b749,0x50a889,0xb17bcb]:Array.from({length:circuit.lanes},()=>pavedCourseColors.white);
     // 色付きの発進台とラインも路面の高さに合わせ、浮いた平板にしない。
     const strip=(lane:number,from:number,to:number,left:number,right:number,color:number)=>{
       const vertices:number[]=[],indices:number[]=[],steps=Math.max(2,Math.ceil((to-from)*32));
@@ -197,7 +276,7 @@ export class TrialRenderer {
         if(i<steps){const a=i*2;indices.push(a,a+1,a+2,a+1,a+3,a+2);}
       }
       const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.setIndex(indices);geometry.computeVertexNormals();
-      const mesh=this.mesh(geometry,color);mesh.material.side=THREE.DoubleSide;this.scene.add(mesh);
+      const mesh=this.mesh(geometry,color);mesh.material.side=THREE.DoubleSide;mesh.receiveShadow=true;this.scene.add(mesh);
     };
     for(let lane=0;lane<circuit.lanes;lane++){
       const half=circuit.laneWidth/2-.01;
@@ -214,7 +293,7 @@ export class TrialRenderer {
     const canvas=document.createElement('canvas');canvas.width=160;canvas.height=32;
     const context=canvas.getContext('2d')!;context.font='bold 28px monospace';context.textAlign='center';
     context.fillStyle='#463e23';context.fillText(this.track.open?'START':'G O A L',82,27);context.fillStyle='#f8dc65';context.fillText(this.track.open?'START':'G O A L',80,25);
-    const texture=new THREE.CanvasTexture(canvas);texture.magFilter=THREE.NearestFilter;texture.minFilter=THREE.NearestFilter;texture.colorSpace=THREE.SRGBColorSpace;this.textures.push(texture);
+    const texture=new THREE.CanvasTexture(canvas);texture.magFilter=THREE.LinearFilter;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.anisotropy=Math.min(4,this.renderer.capabilities.getMaxAnisotropy());texture.colorSpace=THREE.SRGBColorSpace;this.textures.push(texture);
     const goalLabel=new THREE.Mesh(new THREE.PlaneGeometry(0.85,0.17),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false}));
     goalLabel.rotation.x=-Math.PI/2-sampleLanePath(.4,2).pitch;goalLabel.position.set(0,startRampHeight(.4)-startRampHeight(0)+.02,.4);group.add(goalLabel);
     if(this.track.open){
@@ -228,58 +307,61 @@ export class TrialRenderer {
       const label=new THREE.Mesh(new THREE.PlaneGeometry(1.2,.15),new THREE.MeshBasicMaterial({map:labelTexture,transparent:true,side:THREE.DoubleSide}));label.position.set(0,.65,.028);gate.add(label);this.scene.add(gate);
       for(let lane=0;lane<circuit.lanes;lane++)for(let row=0;row<2;row++)for(let i=0;i<4;i++)strip(lane,this.track.circuitLength-.12+row*.04,this.track.circuitLength-.08+row*.04,-circuit.laneWidth/2+i*circuit.laneWidth/4,-circuit.laneWidth/2+(i+1)*circuit.laneWidth/4,(i+row)%2?0x26354b:0xf5f1da);
     }
-    // 自作のスタート係。既存作品のキャラクターを使わない。
-    const attendant=new THREE.Group();attendant.position.set(-circuit.laneWidth*circuit.lanes/2-0.23,0,-0.15);
-    const block=(w:number,h:number,d:number,x:number,y:number,z:number,color:number)=>{
-      const mesh=this.mesh(new THREE.BoxGeometry(w,h,d),color);mesh.position.set(x,y,z);attendant.add(mesh);
-    };
-    block(0.11,0.15,0.08,0,0.16,0,0xe0a34c);block(0.09,0.09,0.08,0,0.28,0,0xefc09a);
-    block(0.12,0.03,0.11,0,0.34,0,0x304461);block(0.04,0.1,0.06,-0.03,0.04,0,0x25364b);block(0.04,0.1,0.06,0.03,0.04,0,0x25364b);
-    block(0.025,0.15,0.025,-0.11,0.25,0,0xefc09a);block(0.12,0.08,0.008,-0.17,0.35,0,0xf8df79);
+    const attendant=buildStartMarshal();attendant.position.set(-circuit.laneWidth*circuit.lanes/2-0.23,0,-0.15);
     const podium=this.mesh(new THREE.BoxGeometry(.3,startRampHeight(0),.4),0x526477);podium.position.set(attendant.position.x,-startRampHeight(0)/2,attendant.position.z);group.add(podium);
     group.add(attendant);this.scene.add(group);
   }
-  private updateCamera(){
+  private updateCamera(elapsed:number){
     const {circuit,sampleLanePath}=this.track;
     const frame=this.overviewFrame??(this.overviewFrame=overviewViewportFrame(this.track,this.host.clientWidth,this.host.clientHeight));
-    const player=this.state.racers.find(r=>r.id==='player')!;
-    const p=sampleLanePath(player.driving.distance,player.lane);
     if(this.intro.stage!=='done'){
+      this.activeCamera=this.camera;
       this.camera.up.set(0,1,0);
       const frame=this.introFrame??(this.introFrame=overviewFrame(this.track,this.aspect,false));
       const age=this.intro.age,start=sampleLanePath(0,(circuit.lanes-1)/2);
-      const wide=frame.height*1.12;
+      const wide=frame.height*1.12+Math.max(4,5/this.aspect);
       const tourHeight=Math.max(3.2,4.5/this.aspect),gridHeight=Math.max(raceCamera.start.height,raceCamera.start.minWidth/this.aspect);
       const smooth=(v:number)=>{const t=THREE.MathUtils.clamp(v,0,1);return t*t*(3-2*t);};
       let target=new THREE.Vector3(frame.target.x,frame.target.y,frame.target.z),height=wide;
       if(this.intro.stage==='tour'&&!this.reducedMotion){
         const progress=(age-raceIntroTiming.overview)/raceIntroTiming.tour;
         const landmarks=[55,135,this.track.circuitLength*.34,this.track.jumps[0]?.takeoff??0,this.track.circuitLength*.65,this.track.jumps[1]?.takeoff??0];
-        const distance=this.circuitId==='forge'||this.circuitId==='zenith'?landmarks[Math.min(5,Math.floor(progress*6))]:progress*this.track.circuitLength;
+        const distance=this.circuitId==='forge'||this.circuitId==='zenith'||isMasterCourse(this.circuitId)?landmarks[Math.min(5,Math.floor(progress*6))]:progress*this.track.circuitLength;
         const p=sampleLanePath(distance,(circuit.lanes-1)/2),zoom=smooth((age-raceIntroTiming.overview)/1.6);
         target.lerp(new THREE.Vector3(p.x,p.y,p.z),zoom);height=THREE.MathUtils.lerp(wide,tourHeight,zoom);
       }else if(this.intro.stage==='grid'&&!this.reducedMotion){
         const zoom=smooth((age-raceIntroTiming.overview-raceIntroTiming.tour)/raceIntroTiming.grid);target=new THREE.Vector3(start.x-start.tangentX*raceCamera.start.lookBehind*zoom,start.y,start.z-start.tangentZ*raceCamera.start.lookBehind*zoom);height=THREE.MathUtils.lerp(tourHeight,gridHeight,zoom);
       }
-      this.camera.left=-height*this.aspect/2;this.camera.right=height*this.aspect/2;this.camera.top=height/2;this.camera.bottom=-height/2;this.camera.updateProjectionMatrix();
+      this.camera.left=-height*this.aspect/2;this.camera.right=height*this.aspect/2;this.camera.top=height/2;this.camera.bottom=-height/2;this.camera.far=raceCameraFar(height,this.aspect);this.camera.updateProjectionMatrix();
       this.camera.position.copy(target).add(new THREE.Vector3(...raceCamera.start.offset).multiplyScalar(Math.max(1,height/6)));this.camera.lookAt(target);return;
     }
-    const overview=this.cameraMode==='overview',zoom=this.cameraMode==='zoom';
-    if(overview)this.camera.up.set(frame.up.x,frame.up.y,frame.up.z);else this.camera.up.set(0,1,0);
-    const goalShot=!overview&&!zoom&&shouldUseFinishCamera(this.state,this.finishPresentation);
-    const blend=zoom?0:this.startShotBlend*this.startShotBlend*(3-2*this.startShotBlend);
-    const startHeight=Math.max(raceCamera.start.height,raceCamera.start.minWidth/this.aspect);
-    const runningHeight=zoom?Math.max(.55,.72/this.aspect):Math.max(raceCamera.running.height,raceCamera.running.minWidth/this.aspect);
-    const viewHeight=(overview?frame.height:goalShot?Math.max(raceCamera.finish.height,raceCamera.finish.minWidth/this.aspect):THREE.MathUtils.lerp(runningHeight,startHeight,blend))*(this.cameraMode==='broadcast'?raceCamera.machineViewScale:1);
+    this.activeCamera=this.camera;
+    const goalShot=shouldUseFinishCamera(this.state,this.finishPresentation);
+    const blend=this.startShotBlend*this.startShotBlend*(3-2*this.startShotBlend);
+    const closeHeight=Math.max(.34,.34/this.aspect);
+    const zoomRate=1-Math.exp(-(this.reducedMotion?24:8)*Math.max(0,Math.min(elapsed,.1)));
+    this.displayedCameraZoom=THREE.MathUtils.lerp(this.displayedCameraZoom,this.cameraZoom,zoomRate);
+    if(Math.abs(this.displayedCameraZoom-this.cameraZoom)<.005)this.displayedCameraZoom=this.cameraZoom;
+    const zoomProgress=THREE.MathUtils.clamp(this.displayedCameraZoom/(raceZoomSteps-1),0,1);
+    const zoomBlend=zoomProgress*zoomProgress*(3-2*zoomProgress);
+    const viewHeight=frame.height*Math.pow(closeHeight/frame.height,zoomBlend);
+    const worldUp=new THREE.Vector3(0,1,0),overviewUp=new THREE.Vector3(frame.up.x,frame.up.y,frame.up.z);
+    this.camera.up.copy(overviewUp.lerp(worldUp,zoomBlend).normalize());
     this.camera.left=-viewHeight*this.aspect/2;this.camera.right=viewHeight*this.aspect/2;
-    this.camera.top=viewHeight/2;this.camera.bottom=-viewHeight/2;this.camera.updateProjectionMatrix();
-    const start=sampleLanePath(this.track.open&&goalShot?this.track.circuitLength:0,(circuit.lanes-1)/2);
-    const target=overview?new THREE.Vector3(frame.target.x,frame.target.y,frame.target.z):goalShot?new THREE.Vector3(start.x-start.tangentX*raceCamera.finish.lookBehind,start.y,start.z-start.tangentZ*raceCamera.finish.lookBehind):new THREE.Vector3(p.x+p.tangentX*raceCamera.running.lookAhead,p.y,p.z+p.tangentZ*raceCamera.running.lookAhead)
-      .lerp(new THREE.Vector3(start.x-start.tangentX*raceCamera.start.lookBehind,start.y,start.z-start.tangentZ*raceCamera.start.lookBehind),blend);
-    const offset=new THREE.Vector3(...(goalShot?raceCamera.finish.offset:raceCamera.running.offset));
-    if(!overview&&!goalShot)offset.lerp(new THREE.Vector3(...raceCamera.start.offset),blend);
-    if(overview)offset.multiplyScalar(Math.max(1,viewHeight/6));
-    this.camera.position.copy(target).add(offset);this.camera.lookAt(target);
+    this.camera.top=viewHeight/2;this.camera.bottom=-viewHeight/2;this.camera.far=raceCameraFar(frame.height,this.aspect);this.camera.updateProjectionMatrix();
+    // 拡大の最初の1段階でマシンへ寄せ切る。画角と同じ割合で注視点を
+    // 補間すると、広いコースでは拡大中もコース中央を映してしまう。
+    const focusProgress=THREE.MathUtils.clamp(this.displayedCameraZoom,0,1);
+    const focusBlend=focusProgress*focusProgress*(3-2*focusProgress);
+    // 路面位置ではなく描画済みの車体を追い、飛行・コースアウト・ゴール後にも追従する。
+    const closeTarget=this.cars.get('player')!.position.clone().add(new THREE.Vector3(0,.025,0));
+    const overviewTarget=new THREE.Vector3(frame.target.x,frame.target.y,frame.target.z);
+    const overviewOffset=new THREE.Vector3(...raceCamera.start.offset).multiplyScalar(Math.max(1,frame.height/6));
+    const closeOffset=new THREE.Vector3(...(goalShot?raceCamera.finish.offset:raceCamera.running.offset));
+    if(!goalShot)closeOffset.lerp(new THREE.Vector3(...raceCamera.start.offset),blend);
+    const target=overviewTarget.clone().lerp(closeTarget,focusBlend);
+    const cameraPosition=target.clone().add(overviewOffset.lerp(closeOffset,zoomBlend));
+    this.camera.position.copy(cameraPosition);this.camera.lookAt(target);
   }
   private animate=(now:number)=>{
     const {sampleLanePath}=this.track;
@@ -292,16 +374,18 @@ export class TrialRenderer {
     }
     for(const racer of this.state.racers){
       if(racer.driving.status==='out'&&racer.driving.stopReason==='lapped')this.lappedAges.set(racer.id,(this.lappedAges.get(racer.id)??0)+(document.hidden?0:elapsed));
+      if(racer.driving.status==='out'&&['overspeed','blocked','climb','jump','loop'].includes(racer.driving.stopReason??''))this.crashAges.set(racer.id,(this.crashAges.get(racer.id)??0)+(document.hidden?0:elapsed));
     }
     const player=this.state.racers.find(r=>r.id==='player');
     if(player?.driving.status==='out'&&player.driving.stopReason==='lapped')this.showResults();
     // CPUだけが発進してもスタート画角を維持し、自分の発進後に切り替える。
     if(this.state.playerStartOffset!==null)this.startShotBlend=Math.max(0,this.startShotBlend-elapsed/raceCamera.transitionSeconds);
     this.finishPresentation=stepFinishPresentation(this.finishPresentation,this.state,elapsed);
-    const overview=this.cameraMode==='overview'&&this.intro.stage==='done';
+    const overview=this.cameraZoom===0&&this.intro.stage==='done';
     const frame=this.overviewFrame??(this.overviewFrame=overviewViewportFrame(this.track,this.host.clientWidth,this.host.clientHeight));
     const pixelsPerUnit=this.host.clientHeight/frame.height;
-    const carScale=overview?overviewCarScale(this.host.clientHeight,frame.height,(this.circuitId==='forge'||this.circuitId==='zenith')?64:8):1;
+    setVenueOverviewDetail(this.venue,overview,pixelsPerUnit);
+    const carScale=overview?overviewCarScale(this.host.clientHeight,frame.height,(this.circuitId==='forge'||this.circuitId==='zenith'||isMasterCourse(this.circuitId))?64:8):1;
     const labelBoxes:Array<{x:number;y:number}>=[];
     for(const racer of this.state.racers){
       const p=sampleLanePath(finishTrackDistance(racer,this.finishPresentation),racer.lane);
@@ -312,29 +396,38 @@ export class TrialRenderer {
       for(const slide of (car.userData.rearSlideCarriages??[]) as THREE.Group[])slide.position.x=THREE.MathUtils.lerp(slide.position.x,slideTarget,1-Math.exp(-elapsed*10));
       const marker=this.overviewMarkers.get(racer.id)!;marker.visible=overview;
       const labelHeight=18/Math.max(.01,pixelsPerUnit);marker.scale.set(labelHeight*144/54,labelHeight,1);
-      marker.position.set(p.x,(racer.driving.flightY??p.y)+.06*carScale,p.z).add(new THREE.Vector3(frame.up.x,frame.up.y,frame.up.z).multiplyScalar(labelHeight));
+      this.scratchUp.set(frame.up.x,frame.up.y,frame.up.z);
+      marker.position.set(p.x,(racer.driving.flightY??p.y)+.06*carScale,p.z).addScaledVector(this.scratchUp,labelHeight);
       if(overview){
-        const projected=marker.position.clone().project(this.camera),direction=projected.y>.6?-1:1;
+        const projected=this.scratchProjection.copy(marker.position).project(this.camera),direction=projected.y>.6?-1:1;
         for(let attempt=0;attempt<5;attempt++){
-          const q=marker.position.clone().project(this.camera);
+          const q=this.scratchProjection.copy(marker.position).project(this.camera);
           if(!labelBoxes.some(box=>Math.abs(box.x-q.x)<labelHeight*144/54*2/(frame.height*this.aspect)&&Math.abs(box.y-q.y)<labelHeight*2.4/frame.height))break;
-          marker.position.add(new THREE.Vector3(frame.up.x,frame.up.y,frame.up.z).multiplyScalar(labelHeight*1.2*direction));
+          marker.position.addScaledVector(this.scratchUp,labelHeight*1.2*direction);
         }
-        const q=marker.position.clone().project(this.camera);labelBoxes.push({x:q.x,y:q.y});
+        const q=this.scratchProjection.copy(marker.position).project(this.camera);labelBoxes.push({x:q.x,y:q.y});
       }
-      const crashed=racer.driving.status==='out'&&(!racer.driving.stopReason||racer.driving.stopReason==='jump'||racer.driving.stopReason==='loop');
-      car.position.set(p.x+p.upX*.015,(racer.driving.flightY??p.y)+(crashed?0.14:p.upY*.015),p.z+p.upZ*.015);
-      car.rotation.order='YXZ';car.rotation.set(racer.driving.flightY!==undefined?-Math.atan2(racer.driving.flightVelocity??0,Math.max(.1,racer.driving.speed)):-p.pitch,Math.atan2(p.tangentX,p.tangentZ),crashed?0.9:0);
-      if((this.circuitId==='forge'||this.circuitId==='zenith')&&racer.driving.flightY===undefined&&!crashed)car.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(p.sideX,p.sideY,p.sideZ),new THREE.Vector3(p.upX,p.upY,p.upZ),new THREE.Vector3(p.forwardX,p.forwardY,p.forwardZ)));
+      const reason=racer.driving.stopReason;
+      const crashed=racer.driving.status==='out'&&['jump','loop','overspeed'].includes(reason??'');
+      const stopped=reason==='blocked'||reason==='climb'||reason==='loop';
+      const sideSign=racer.lane<this.track.circuit.lanes/2?-1:1;
+      const blowOut=reason==='overspeed'||reason==='jump';
+      const presentationAge=this.crashAges.get(racer.id)??0;
+      const blowSide=blowOut?sideSign*Math.min(1,presentationAge/.7)*(reason==='overspeed'?.75:.45):0;
+      const backDistance=reason==='climb'||reason==='loop'?Math.min(.8,presentationAge*1.15):0;
+      car.position.set(p.x+p.upX*.015+p.sideX*blowSide-p.tangentX*backDistance,(racer.driving.flightY??p.y)+(crashed?0.14+Math.sin(Math.min(1,presentationAge/.7)*Math.PI)*.55:p.upY*.015),p.z+p.upZ*.015+p.sideZ*blowSide-p.tangentZ*backDistance);
+      car.rotation.order='YXZ';car.rotation.set(racer.driving.flightY!==undefined?-Math.atan2(racer.driving.flightVelocity??0,Math.max(.1,racer.driving.speed)):-p.pitch,Math.atan2(p.tangentX,p.tangentZ)+(blowOut?sideSign*Math.min(1,presentationAge/.7)*.7:reason==='climb'||reason==='loop'?-Math.min(.22,presentationAge*.25):0),crashed?0.9:stopped?-.16:0);
+      this.scratchSide.set(p.sideX,p.sideY,p.sideZ);this.scratchUp.set(p.upX,p.upY,p.upZ);this.scratchForward.set(p.forwardX,p.forwardY,p.forwardZ);
+      if((this.circuitId==='forge'||this.circuitId==='zenith'||isMasterCourse(this.circuitId))&&racer.driving.flightY===undefined&&!crashed)car.quaternion.setFromRotationMatrix(this.scratchBasis.makeBasis(this.scratchSide,this.scratchUp,this.scratchForward));
       const direction=sign<0?-1:1;
-      const grounded=racer.driving.flightY===undefined&&!crashed&&racer.driving.status!=='out';
+      const grounded=racer.driving.flightY===undefined&&!crashed&&!stopped&&racer.driving.status!=='out';
       animateRunningGear(car,finishTrackDistance(racer,this.finishPresentation),elapsed,direction,p.curvature,grounded);
       if(grounded&&racer.driving.speed>.01){
         const motion=handlingPose(car.userData.handling,racer.driving.speed,p.curvature*this.track.cornerLoad,this.track.surfaceAt(racer.driving.distance).roughness,racer.driving.time,racer.driving.distance,direction);
         // レーン面のローカル軸で揺らすので、バンクやスパイラルでも路面から外れない。
         const lateral=this.reducedMotion?0:motion.lateral;
-        car.position.addScaledVector(new THREE.Vector3(p.sideX,p.sideY,p.sideZ),lateral);
-        car.position.addScaledVector(new THREE.Vector3(p.upX,p.upY,p.upZ),this.reducedMotion?0:motion.heave);
+        car.position.addScaledVector(this.scratchSide,lateral);
+        car.position.addScaledVector(this.scratchUp,this.reducedMotion?0:motion.heave);
         if(!this.reducedMotion){car.rotateY(motion.yaw);car.rotateZ(motion.roll);}
       }
       if(racer.driving.stopReason==='lapped'){
@@ -347,26 +440,31 @@ export class TrialRenderer {
         marker.position.x+=car.position.x-p.x;marker.position.z+=car.position.z-p.z;
         marker.position.y+=pose.height;
       }
+      this.shadows.update(racer.id,p,racer.driving.flightY,!crashed&&racer.driving.status!=='out'&&!this.track.isJumpGap(finishTrackDistance(racer,this.finishPresentation)),carScale);
       if(racer.id==='player'){
-        this.playerMarker.position.copy(car.position).add(overview?new THREE.Vector3(frame.up.x,frame.up.y,frame.up.z).multiplyScalar(.16*carScale):new THREE.Vector3(0,.24,0));
-        if(overview)this.playerMarker.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(-frame.up.x,-frame.up.y,-frame.up.z));else this.playerMarker.rotation.set(0,0,Math.PI);
+        this.shadows.follow(car.position,overview);
+        this.playerMarker.position.copy(car.position);if(overview)this.playerMarker.position.addScaledVector(this.scratchUp.set(frame.up.x,frame.up.y,frame.up.z),.16*carScale);else this.playerMarker.position.y+=.24;
+        if(overview)this.playerMarker.quaternion.setFromUnitVectors(this.scratchSide.set(0,1,0),this.scratchUp.set(-frame.up.x,-frame.up.y,-frame.up.z));else this.playerMarker.rotation.set(0,0,Math.PI);
       }
     }
     this.playerMarker.scale.setScalar(overview?carScale:1);
-    this.playerMarker.visible=this.intro.stage==='done';
-    this.audio.update(this.state);
-    this.updateCamera();this.renderer.render(this.scene,this.camera);
+    this.playerMarker.visible=this.intro.stage==='done'&&!overview;
+    this.venueAnimation.update(now/1000,this.state.phase,this.reducedMotion);
+    this.updateCamera(elapsed);const focus=this.cars.get('player')!.position,right=this.scratchRight.set(1,0,0).applyQuaternion(this.activeCamera.quaternion);
+    this.audio.update(this.state,{track:this.track,listener:focus,right});
+    const renderStarted=this.firstRenderPending?performance.now():0;this.renderer.render(this.scene,this.activeCamera);
+    if(this.firstRenderPending){this.firstRenderPending=false;this.preparationTimings.firstRender=performance.now()-renderStarted;if(new URLSearchParams(window.location.search).has('renderstats'))console.info('[seiran-race-preparation]',this.circuitId,JSON.stringify(this.preparationTimings));}
     if(now-this.lastReport>100){this.report({...this.state});this.reportFinish(this.finishPresentation);this.reportIntro(this.intro);this.lastReport=now;}
     this.frame=requestAnimationFrame(this.animate);
   };
   dispose(){
+    if(this.disposed)return;this.disposed=true;
     document.removeEventListener('visibilitychange',this.resetIntroClock);
     this.audio.dispose();
-    this.report({...this.state});
-    cancelAnimationFrame(this.frame);this.observer.disconnect();
-    this.scene.traverse(object=>{if(object instanceof THREE.Mesh){object.geometry.dispose();for(const material of Array.isArray(object.material)?object.material:[object.material])material.dispose();}});
-    for(const texture of this.textures)texture.dispose();
-    this.environment.dispose();
+    if(this.initialized)this.report({...this.state});
+    cancelAnimationFrame(this.frame);this.observer?.disconnect();
+    disposeSceneResources(this.scene,this.textures);
+    this.environment?.dispose();
     this.renderer.dispose();this.renderer.forceContextLoss();this.renderer.domElement.remove();
   }
 }

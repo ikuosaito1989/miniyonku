@@ -6,7 +6,7 @@ import type { TrackSurface } from '../data/surfaces';
 
 export const FIXED_STEP = 1/120;
 export const DIRT_CRAWL_SPEED=.12;
-export interface DrivingState { time: number; distance: number; speed: number; stress: number; status: 'ready'|'running'|'finished'|'out'; stopReason?:'retired'|'battery'|'lapped'|'jump'|'loop'; flightY?:number;flightVelocity?:number;flightLandingEnd?:number;landings?:number; }
+export interface DrivingState { time: number; distance: number; speed: number; stress: number; status: 'ready'|'running'|'finished'|'out'; stopReason?:'retired'|'battery'|'lapped'|'jump'|'loop'|'overspeed'|'blocked'|'climb'; flightY?:number;flightVelocity?:number;flightLandingEnd?:number;landings?:number; }
 export function machinePerformance(equipment: Equipment, condition:MachineCondition=freshCondition) {
   const get = (category: keyof Equipment) => {
     const part = parts.find(p => p.id === equipment[category] && p.category === equipmentSlots[category].category);
@@ -61,7 +61,6 @@ export function surfacePerformance(performance:Performance,surface:TrackSurface)
 export function stepDriving(state: DrivingState, performance: Performance, laneOffset=0, initialLane?:number, surface:TrackSurface=circuit.surface, track:CircuitTrack=getCircuitTrack()): DrivingState {
   if(state.status!=='running')return state;
   const {circuit,circuitLength,sampleCircuit,sampleLanePath,startDistance}=track;
-  if(track.fairLanes&&initialLane!==undefined)initialLane=2;
   const remaining=remainingCharge(performance.batterySeconds+state.time,performance.batteryEndurance*batteryCapacityMultiplier,performance.batteryConsumption);
   if(remaining<=0)return {...state,speed:0,status:'out',stopReason:'battery'};
   const charge=.55+.45*Math.sqrt(remaining);
@@ -75,7 +74,7 @@ export function stepDriving(state: DrivingState, performance: Performance, laneO
   const cornerResistance=performance.mass*state.speed**2*curvature*(performance.rollerFriction*.5+performance.tireScrub*.018);
   const brakeResistance=path&&!path.loopRadius?performance.mass*9.81*performance.brake*Math.max(0,Math.min(1,(path.pitch-.035)/.16)):0;
   const resistance=performance.mass*9.81*0.025+(performance.drag+road.rollingDrag)*state.speed**2+road.resistance+cornerResistance+brakeResistance;
-  const wheelResistance=state.speed**2*sampleCircuit(startDistance+state.distance).curvature*.002*performance.cornerDrag;
+  const wheelResistance=state.speed**2*curvature*.002*performance.cornerDrag;
   const slope=(track.obstacles||track.hasHills)&&!airborne&&path?performance.mass*9.81*Math.sin(path.pitch):0;
   let speed=Math.max(0,state.speed+(force-(airborne?performance.drag*state.speed**2*.25:resistance+wheelResistance)-slope)/performance.mass*FIXED_STEP);
   // 平坦なダートは、駆動力が残っていれば空転しながら超低速で前進する。
@@ -114,10 +113,18 @@ export function stepDriving(state: DrivingState, performance: Performance, laneO
     }
   }
   if(path?.loopRadius&&path.loopAngle>.3&&speed<.5)return {...state,time:state.time+FIXED_STEP,distance,speed:0,status:'out',stopReason:'loop'};
+  if(path&&!airborne&&path.pitch>.12&&speed<.16&&force<=slope+resistance){
+    const rollback=Math.min(state.distance,Math.max(.015,speed*FIXED_STEP));
+    return {...state,time:state.time+FIXED_STEP,distance:state.distance-rollback,speed:0,status:'out',stopReason:'climb'};
+  }
+  if(!airborne&&speed<.035&&force<resistance+wheelResistance+slope&&!(track.circuit.surface.roughness>0&&!track.obstacles&&!track.hasHills&&force>0&&road.traction>0)){
+    return {...state,time:state.time+FIXED_STEP,distance:state.distance,speed:0,status:'out',stopReason:'blocked'};
+  }
   if(path?.loopRadius&&Math.cos(path.loopAngle)<-.25&&speed**2/path.loopRadius<9.81*.92)stress+=FIXED_STEP*2;
   if(path&&!path.loopRadius&&Math.cos(path.bank)<-.5&&speed<2.5)stress+=FIXED_STEP*2;
   const finish=circuitLength*circuit.laps;
   const finished=distance>=finish;
   const fraction=finished?(finish-state.distance)/(distance-state.distance):1;
-  return {...(track.obstacles?{flightY,flightVelocity,flightLandingEnd,landings}:{}),time:state.time+FIXED_STEP*fraction,distance:Math.min(distance,finish),speed,stress,status:stress>0.18?'out':finished?'finished':'running'};
+  const overspeed=stress>0.18&&lateral>road.lateralLimit*1.45;
+  return {...(track.obstacles?{flightY,flightVelocity,flightLandingEnd,landings}:{}),time:state.time+FIXED_STEP*fraction,distance:Math.min(distance,finish),speed,stress,status:stress>0.18?'out':finished?'finished':'running',...(stress>0.18?{stopReason:overspeed?'overspeed':'blocked' as const}:{})};
 }

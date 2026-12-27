@@ -7,9 +7,6 @@ export const raceCamera = {
   transitionSeconds:0.9,
 };
 
-export const raceCameraViews=[
-  {id:'zoom',label:'拡大'},
-  {id:'overview',label:'全体'},
-  {id:'broadcast',label:'マシンを見る'},
-] as const;
-export type TrialCamera=typeof raceCameraViews[number]['id'];
+export const raceZoomSteps=10;
+export const defaultRaceZoom=4; // 表示は1始まりなので、初期値は5/10。
+export type TrialCamera='broadcast'|'overview'|'auto'|'follow'|'low';

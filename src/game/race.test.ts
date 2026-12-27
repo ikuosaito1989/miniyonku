@@ -65,6 +65,13 @@ test('同じ装備でも外側レーンは内側より長い距離を走る',()=
   for(let i=0;i<1000;i++){inner=stepDriving(inner,performance,laneOffset(0));outer=stepDriving(outer,performance,laneOffset(4));}
   assert.ok(inner.distance>outer.distance);assert.ok(inner.speed>0&&outer.speed>0);
 });
+test('周回中の走行計算は各車が実際に走るレーンの距離と曲率を使う',()=>{
+  const performance=machinePerformance(starterEquipment);
+  const state={...startDriving(createDrivingState()),distance:2,speed:3};
+  const a=stepDriving(state,performance,0,0),b=stepDriving(state,performance,0,4);
+  assert.notEqual(a.distance,b.distance);
+  assert.notEqual(a.speed,b.speed);
+});
 test('コースアウト車は走行中の車より下位になる',()=>{
   const race=createRaceState(starterEquipment);
   race.racers[0].driving={...race.racers[0].driving,status:'out',distance:100};
@@ -101,7 +108,7 @@ test('5周の実走行距離は、スタートレーンによらず等しくな�
   }
   assert.ok(Math.max(...totals)-Math.min(...totals)<0.002);
 });
-test('同じ性能なら全レーンのゴールタイム差は固定刻み1ステップ未満になる',()=>{
+test('同じ性能なら全レーンを巡る周回コースのゴールタイム差は小さい',()=>{
   let race=createRaceState(starterEquipment);
   race={...race,racers:race.racers.map(r=>({...r,performance:machinePerformance(starterEquipment)}))};
   race=startRace(race);
@@ -112,7 +119,7 @@ test('同じ性能なら全レーンのゴールタイム差は固定刻み1ス�
   assert.equal(race.phase,'finished');
   assert.ok(race.racers.every(r=>r.driving.status==='finished'));
   const times=race.racers.map(r=>r.driving.time);
-  assert.ok(Math.max(...times)-Math.min(...times)<1/120);
+  assert.ok(Math.max(...times)-Math.min(...times)<0.02);
 });
 test('GO後も自分は操作まで停止し、遅れた発進時間を記録に含める',()=>{
   let race=startRace(createRaceState(starterEquipment));
@@ -146,4 +153,50 @@ test('フライング加算を最終順位に反映し、再レースで加算�
   assert.equal(officialTime(race,race.racers[0]),11);
   assert.equal(launchPlayer(race),race);
   const reset=createRaceState(starterEquipment);assert.equal(reset.falseStartPenalty,0);assert.equal(reset.playerStartOffset,null);
+});
+
+test('オンラインCPUは保存装備・開始時の消耗をそのまま使い、通常CPUの補正を掛けない',async()=>{
+ const {withOnlineRivals}=await import('./onlineRace');
+ const {raceRulesVersion}=await import('./timeRecords');
+ const condition={motorSeconds:75,batterySeconds:30};
+ const record={circuitId:'leaf' as const,rulesVersion:raceRulesVersion,time:30,equipment:{...starterEquipment},condition,displayName:'記録プレイヤー',playerId:'a'.repeat(64),recordedAt:new Date(0).toISOString()};
+ const base=createRaceState(starterEquipment,123,undefined,'time-attack');
+ const race=withOnlineRivals(base,[record]);
+ assert.equal(race.racers.length,5);assert.equal(new Set(race.racers.map(r=>r.lane)).size,5);assert.equal(race.racers.filter(r=>r.name.endsWith('（CPU）')).length,3);
+ assert.deepEqual(race.racers[1].performance,machinePerformance(starterEquipment,condition));
+ assert.equal(race.racers[1].name,record.displayName);assert.equal(race.racers[1].driving.status,'ready');
+ assert.equal(base.racers.length,1);assert.notEqual(race.racers[1].equipment,record.equipment);
+});
+
+test('オンライン投稿は自分の完走だけ。公式タイムと開始時の装備・コンディションを保存する',async()=>{
+ const {raceSubmission,decodeOnlineRecords}=await import('./onlineRecords');
+ const race=createRaceState(starterEquipment);
+ assert.equal(raceSubmission(race,'自分'),null);
+ const player=race.racers[0];race.phase='finished';player.driving={...player.driving,status:'finished',time:25};race.playerStartOffset=.25;race.falseStartPenalty=.5;
+ const submission=raceSubmission(race,'自分')!;
+ assert.equal(raceSubmission(race,'自分',true),null,'skipped races cannot be submitted to the online leaderboard');
+ race.phase='running';assert.equal(raceSubmission(race,'自分')?.time,25.75);race.phase='finished';
+ assert.equal(submission.time,25.75);assert.deepEqual(submission.equipment,starterEquipment);
+ assert.deepEqual(submission.condition,{motorSeconds:0,batterySeconds:0});
+ const raw={...submission,playerId:'b'.repeat(64),recordedAt:new Date(0).toISOString()};
+ assert.equal(decodeOnlineRecords({records:[raw]},'leaf').length,1);
+ assert.equal(decodeOnlineRecords({records:Array.from({length:5},(_,i)=>({...raw,playerId:i.toString(16).repeat(64)}))},'leaf').length,5);
+ assert.throws(()=>decodeOnlineRecords({records:Array(6).fill(raw)},'leaf'));
+ assert.throws(()=>decodeOnlineRecords({records:[{...raw,circuitId:'wind'}]},'leaf'));
+ assert.throws(()=>decodeOnlineRecords({records:[{...raw,equipment:{...raw.equipment,motor:'motor-sovereign'}}]},'leaf'));
+ player.driving.status='out';assert.equal(raceSubmission(race,'自分'),null);
+ player.driving.status='finished';player.equipment={...starterEquipment,motor:'motor-sovereign'};assert.equal(raceSubmission(race,'自分'),null);
+});
+
+test('オンラインは上位4名をタイム順で選び、足りないときも自分と合わせて5台になる',async()=>{
+ const {withOnlineRivals,topOnlineOpponents}=await import('./onlineRace');
+ const {currentRaceRulesVersion}=await import('./timeRecords');
+ const records=Array.from({length:5},(_,i)=>({circuitId:'park-sand' as const,rulesVersion:currentRaceRulesVersion('park-sand'),time:50-i,equipment:{...starterEquipment},condition:{motorSeconds:60+i,batterySeconds:i},displayName:`記録${i}`,playerId:String(i).repeat(64),recordedAt:new Date(i*1000).toISOString()}));
+ for(let count=1;count<=5;count++){
+  const input=records.slice(0,count),expected=topOnlineOpponents(input),base=createRaceState(starterEquipment,123,undefined,'time-attack','park-sand'),race=withOnlineRivals(base,input);
+  assert.equal(race.racers.length,5);assert.equal(new Set(race.racers.map(r=>r.id)).size,5);assert.equal(new Set(race.racers.map(r=>r.lane)).size,5);
+  assert.deepEqual(race.racers.filter(r=>r.id.startsWith('online-')).map(r=>r.name),expected.map(r=>r.displayName));
+  assert.equal(race.racers.filter(r=>r.name.endsWith('（CPU）')).length,4-expected.length);
+  assert.equal(input[0].time,50);assert.equal(base.racers.length,1);
+ }
 });

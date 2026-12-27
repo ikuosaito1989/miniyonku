@@ -1,4 +1,8 @@
-# TINY DRIVE — システム構成
+# チビ四駆 -セイラン- — システム構成
+
+プレビュー公開先：<https://preview-shiningscorpion.ikuosaito1989.workers.dev>
+
+ストーリーのあらすじと各店・公式大会の解放条件は [ストーリー進行ガイド](docs/story-progression.md) を参照してください。
 
 ![チビ四駆 セイランのタイトル画面](docs/screenshots/title-screen.png)
 
@@ -14,7 +18,7 @@ flowchart LR
     Source --> Check
   end
 
-  Hosting["Cloudflare Workers Static Assets<br/>SPA配信・Workers Preview"]
+  Hosting["Cloudflare Workers / Static Assets<br/>SPA配信・記録API中継・Workers Preview"]
 
   subgraph Browser[ユーザーのブラウザ]
     direction TB
@@ -77,13 +81,27 @@ flowchart LR
 | 静的アセット | WebP / 音源パッケージ | 人物・背景・商品画像とBGMをアプリとともに配信 |
 | 開発・ビルド | Node.js 22.12以降 / pnpm 10.18.3 / Vite 7 | 依存管理、開発サーバー、`dist/`への本番ビルド |
 | 検証 | TypeScript / tsx / Node.js Test Runner | 型チェックと`src/game/*.test.ts`のゲームロジックテスト |
-| 配信・デプロイ | Cloudflare Workers Static Assets / Wrangler 4 | `dist/`の静的配信、SPAフォールバック、Workers Previewへのデプロイ |
-| サーバー・DB | 独自API・Cloudflare D1は未導入 | 現在はブラウザ内でゲーム処理とセーブを完結。D1バインディングなし |
+| 配信・デプロイ | Cloudflare Workers / Static Assets / Wrangler 4 | `dist/`の静的配信、SPAフォールバック、`/api/*` のWorker中継、Workers Previewへのデプロイ |
+| サーバー・DB | ゲームWorkerの記録API中継 / Neglegere連携 | ゲーム処理・セーブはブラウザ内。オンライン記録はWorker経由で連携し、ゲームWorkerにD1バインディングなし |
 
 ## Neglegere 連携アーキテクチャ
 
 ![Neglegere とチビ四駆 -セイラン- のシステム構成](docs/architecture/neglegere-miniyonku.png)
 
-この図は Neglegere と miniyonku を含む連携構成を示しています。チビ四駆 -セイラン- 本体の現在の構成は上記のとおり静的配信で、独自 API や D1 は使っていません。図にある miniyonku の Workers と D1 は Neglegere との API 連携に関する構成です。図中のサービスや連携の説明は図示されたシステム全体を対象としています。
+この図は Neglegere と miniyonku を含む連携構成を示しています。チビ四駆 -セイラン- 本体は静的アセットによる配信と同一オリジンの `/api/miniyonku/records` のWorker中継を利用します。ゲーム進行のセーブはIndexedDBに保持し、オンライン記録だけをNeglegereへ連携します。ゲームWorkerにD1バインディングはありません。図中のサービスや連携の説明は図示されたシステム全体を対象としています。詳細は [オンライン記録・対戦の仕様](docs/online-records.md) を参照してください。
 
 編集可能な draw.io ファイル: [`docs/architecture/neglegere-miniyonku.drawio`](docs/architecture/neglegere-miniyonku.drawio)
+
+## 開発・検証
+
+Node.js 22.12以降、pnpm 10.18.3を使用します。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+固定のWorkers Previewは `pnpm deploy:preview` で更新します。`pnpm deploy:check` でアップロードしない検証、`pnpm preview:worker` でローカルWorkerを確認できます。セーブはオリジン単位です。
