@@ -140,7 +140,7 @@ footer .brand{font-size:1.4rem}
 footer small{color:#b8cfe7;font-size:.9rem;letter-spacing:.06em}
 footer>a:last-child{font:var(--latin);font-size:1.03rem;letter-spacing:.09em}
 footer>a:last-child:hover{color:var(--gold)}
-#cinema{width:min(90vw,152vh,1500px);max-width:none;max-height:none;background:transparent;border:0;padding:0;color:white;overflow:visible}
+#cinema{width:min(90vw,152vh,1500px);width:min(90vw,calc((100dvh - 126px)*16/9),1500px);max-width:none;max-height:none;background:transparent;border:0;padding:0;color:white;overflow:visible}
 #cinema::backdrop{background:#01091cee;backdrop-filter:blur(9px)}
 #close-movie{width:48px;height:48px;position:absolute;top:-57px;right:-4px;display:grid;place-items:center}
 #close-movie span{width:32px;height:2px;position:absolute;background:currentColor;transform:rotate(45deg)}
@@ -290,7 +290,7 @@ footer>a:last-child:hover{color:var(--gold)}
  .watch{bottom:8%}
 }
 @media(max-height:520px) and (orientation:landscape){
- #cinema{width:min(88vw,166vh)}
+ #cinema{width:min(calc(100vw - 112px),166vh);width:min(calc(100vw - 112px - 2*max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))),166dvh)}
  #close-movie{right:-53px;top:-10px}
 }
 .player.loading:after{content:"";width:44px;height:44px;position:absolute;left:calc(50% - 22px);top:calc(50% - 22px);border:4px solid #b7d9ff52;border-top-color:var(--gold);border-radius:50%;animation:loading .65s linear infinite}
@@ -321,14 +321,4 @@ footer>a:last-child:hover{color:var(--gold)}
  #features{grid-row:1;margin:0 5px}
  .monitor{margin:2px 0 4px;width:min(75%,304px,34svh)}
  #details p{min-height:6em}
-}
-@media (orientation: portrait) and (max-width: 1100px) {
- #screen,.player{aspect-ratio:9/16}
- #screen{width:min(100%,50svh,464px);margin:auto}
- #cinema{width:min(95vw,calc((100vh - 126px)*.5625));width:min(95vw,calc((100dvh - 126px - env(safe-area-inset-top, 0px))*.5625))}
- #close-movie{top:-55px;right:0}
- .chapters{max-width:520px;margin:0 auto;flex-wrap:wrap;row-gap:12px}
- .chapters button{width:50%;text-align:center}
- .chapters button:nth-child(odd){border:none}
- .cover time{bottom:3%;right:5%}
 }

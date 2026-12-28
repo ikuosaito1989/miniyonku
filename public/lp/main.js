@@ -97,33 +97,7 @@ tabset(roster,$('#person'),i=>{
 movie.controls=false;
 const cover=$('.cover'),chapters=[...document.querySelectorAll('.chapters button')];
 let playbackID=0, localClip=null;
-const portraitView=matchMedia('(orientation: portrait) and (max-width: 1100px)');
-let pvFile=movie.src;
-function selectMovie(){
- const format=portraitView.matches?'portrait':'wide';
- const file=new URL('assets/pv-'+format+'.mp4',document.baseURI).href;
- if(file===pvFile)return;
- const time=movie.ended?0:movie.currentTime,playing=!movie.paused,showControls=movie.controls;
- const showing=movie.textTracks[0]?.mode==='showing';
- const request=++playbackID;
- player.classList.remove('loading');
- if(localClip)localClip.then(url=>URL.revokeObjectURL(url)).catch(()=>{});
- localClip=null;
- pvFile=file;
- movie.poster='assets/'+format+'.webp';
- movie.src=file;
- if(showControls || time>0 || playing){
-  movie.addEventListener('loadedmetadata',()=>{
-   if(request!==playbackID)return;
-   if(showing && movie.textTracks[0])movie.textTracks[0].mode='showing';
-   if(playing)playMovie(time);
-   else if(time>0)movie.currentTime=time;
-  },{once:true});
-  movie.load();
- }
-}
-portraitView.addEventListener('change',selectMovie);
-selectMovie();
+const pvFile=movie.src;
 function playMovie(from){
  const id=++playbackID;
  cover.hidden=true;movie.controls=true;
