@@ -1,5 +1,7 @@
 # チビ四駆 -セイラン- — システム構成
 
+本番公開先：<https://seiran.neglegere.com/>
+
 プレビュー公開先：<https://preview-shiningscorpion.ikuosaito1989.workers.dev>
 
 ストーリーのあらすじと各店・公式大会の解放条件は [ストーリー進行ガイド](docs/story-progression.md) を参照してください。
