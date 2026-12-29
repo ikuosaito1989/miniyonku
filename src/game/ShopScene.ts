@@ -1,3 +1,5 @@
+import {showcase} from './ThemedShopArt';
+import {motionLimited} from './preferences';
 import {characterSpriteUrl,type CharacterSpriteId} from './characterSprites';
 import {outdoorAdvisors,outdoorAdvice} from '../data/outdoorAdvisors';
 import {drawTownCrowd} from './TownCrowdArt';
@@ -16,7 +18,7 @@ import type {CraftKind} from '../data/craftParts';
 import {mechanicManDrawing} from './MechanicManArt';
 import {townPeople,townPersonAdvice} from '../data/townPeople';
 import {tutorialActive} from './tutorial';
-import {openingIndex,openingSpawn,openingIsWalk,openingLocation,createOpeningWalk,stepOpeningWalk,type OpeningWalk} from './opening';
+import {openingDoor,openingIndex,openingSpawn,openingIsWalk,openingLocation,createOpeningWalk,stepOpeningWalk,type OpeningWalk} from './opening';
 import {sceneryImage,sceneryKey} from '../data/scenery';
 import {npcAppearanceId} from '../data/npcAppearance';
 import {npcDrawing} from './NpcPeopleArt';
@@ -82,6 +84,7 @@ export class ShopScene extends Phaser.Scene {
   private interactionPending=false;
   private route:Point[]=[];
   private destination!:Phaser.GameObjects.Graphics;
+  private routeGuide!:Phaser.GameObjects.Graphics;
   private inputVersion=0;
 
   private timeBoardContainer?:Phaser.GameObjects.Container;
@@ -119,6 +122,7 @@ export class ShopScene extends Phaser.Scene {
       officialPeopleFor(location).forEach(p=>addName(p.name));
       for(const id of ['rei','gaku','towa','koya','go','offroader'] as const)characters.add(id);
     }else if(location!=='library'){
+      showcase.forEach((url,i)=>{if(!this.textures.exists('display-car-'+i))this.load.image('display-car-'+i,url);});
       const cast=shopCast(currentShop(location).id);
       addName(cast.owner.name);addName(cast.rival.name);cast.visitors.forEach(p=>addName(p.name));
       if(location==='komorebi')for(const id of ['doctor','rei','gaku'] as const)characters.add(id);
@@ -189,7 +193,7 @@ export class ShopScene extends Phaser.Scene {
     }
     const cast=this.cast;
     const ownerPerson=this.person(cast.owner.x,cast.owner.y,'owner',cast.owner.name);
-    this.addConversationMarker(ownerPerson);
+    this.addConversationMarker(ownerPerson,true);
     const rivalPerson=this.person(cast.rival.x,cast.rival.y,useGame.getState().location==='hinata'?'mechanic':'rival',cast.rival.name);
     this.addConversationMarker(rivalPerson);
     if((shopId==='akatsuki'||shopId==='hoshikuzu')){const key='akatsuki-towa';if(!this.textures.exists(key))createPersonTexture(this,key,legendPersonDrawing('towa','down'));(rivalPerson.list[1] as Phaser.GameObjects.Image).setTexture(key);}
@@ -245,6 +249,7 @@ export class ShopScene extends Phaser.Scene {
     if(!this.isTown){
       this.add.text(480,583,'▼ タップで街へ',{fontFamily:'sans-serif',fontSize:'11px',fontStyle:'bold',color:'#fff3cc',backgroundColor:'#263e50ee',padding:{x:5,y:2},stroke:'#142736',strokeThickness:2}).setOrigin(.5).setResolution(2).setDepth(9990).setName('exit-tap-hint');
     }
+    this.routeGuide=this.add.graphics().setVisible(false);
     this.destination=this.add.graphics().setDepth(9999).setVisible(false);
     this.destination.lineStyle(2,0xffdf87).strokeCircle(0,0,8).lineBetween(-12,0,-5,0).lineBetween(5,0,12,0).lineBetween(0,-12,0,-5).lineBetween(0,5,0,12);
     if(this.isTown){
@@ -275,11 +280,7 @@ export class ShopScene extends Phaser.Scene {
       if(compactDevice()){
         if(useGame.getState().overlay){this.gesture.reset();return;}
         const point=this.cameras.main.getWorldPoint(pointer.x,pointer.y);
-        const targets=this.getTargets();
-        const ownerPosition=this.cast.owner;
-        const owner=!this.isTown&&!this.isLibrary&&Math.abs(point.x-ownerPosition.x)<24&&point.y>ownerPosition.y-44&&point.y<ownerPosition.y+16;
-        const inside=(t:ShopTarget)=>point.x>=t.x-5&&point.x<=t.x+t.w+5&&point.y>=t.y-5&&point.y<=t.y+t.h+5;
-        const target=targets.find(t=>t.kind==='exit'&&inside(t))??(owner?targets.find(t=>t.kind==='counter'):targets.find(inside));
+        const target=this.targetAt(point);
         const emptyFloor=!target&&point.x>=this.bounds.left&&point.x<=this.bounds.right&&point.y>=this.bounds.top&&point.y<=this.bounds.bottom&&!this.solids.some(r=>r.contains(point.x,point.y));
         const action=this.gesture.up(pointer.id,screen.x,screen.y,pointer.upTime,emptyFloor);
         if(action==='setting'){this.cancelRoute();this.pendingTarget=null;if(this.isLibrary)useGame.getState().openLibrary();else useGame.getState().openSetting();}
@@ -292,20 +293,21 @@ export class ShopScene extends Phaser.Scene {
       const start=tap;tap=null;
       if(!start||start.id!==pointer.id||useGame.getState().overlay||Math.hypot(screen.x-start.x,screen.y-start.y)>12||pointer.upTime-start.time>700)return;
       const target=this.cameras.main.getWorldPoint(pointer.x,pointer.y);
-      const board=this.getTargets().find(t=>(t.kind==='time-records'||t.kind==='venue'||t.kind==='exit'||this.isLibrary)&&target.x>=t.x&&target.x<=t.x+t.w&&target.y>=t.y&&target.y<=t.y+t.h);
+      const board=this.targetAt(target);
       this.pendingTarget=board??null;
-      this.navigateAsync(board?this.approach(board):target,true);
+      this.navigateAsync(board?this.approach(board):target);
     });
     this.input.on('pointerupoutside',()=>this.resetKeys());
     this.input.on('gameout',()=>this.resetKeys());
     const cancel=()=>this.resetKeys();this.game.canvas.addEventListener('touchcancel',cancel);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN,()=>this.game.canvas.removeEventListener('touchcancel',cancel));
     this.fitCamera();
-    this.keys=this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,Z,ENTER') as Record<string,Phaser.Input.Keyboard.Key>;
+    this.keys=this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,Z,ENTER',false) as Record<string,Phaser.Input.Keyboard.Key>;
     this.input.keyboard!.on('keydown',(event:KeyboardEvent)=>{
+      if(event.target instanceof Element&&event.target.closest('button,summary,input,a,textarea,select'))return;
       if(!event.repeat&&!event.defaultPrevented&&!useGame.getState().overlay&&(event.code==='KeyZ'||event.code==='Enter'))this.interactionPending=true;
     });
-    this.input.keyboard!.addCapture(['UP','DOWN','LEFT','RIGHT','SPACE']);
+
     this.input.on('blur',()=>this.input.keyboard?.resetKeys());
     this.game.events.on(Phaser.Core.Events.BLUR, this.resetKeys, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN,()=>this.game.events.off(Phaser.Core.Events.BLUR,this.resetKeys,this));
@@ -318,7 +320,7 @@ export class ShopScene extends Phaser.Scene {
     }
     window.dispatchEvent(new CustomEvent('miniyonku:world-ready',{detail:{location:useGame.getState().location}}));
   }
-  private navigateAsync(target:Point,showDestination=false){
+  private navigateAsync(target:Point){
     this.cancelRoute();
     const id=++this.routeRequest,start={x:this.player.x,y:this.player.y},bounds={...this.bounds};
     const obstacles=this.solids.map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}));
@@ -330,7 +332,8 @@ export class ShopScene extends Phaser.Scene {
         this.pendingTarget=null;this.cancelRoute();return;
       }
       this.routePending=false;this.route=route;
-      if(showDestination){const end=route.at(-1);this.destination.setVisible(!!end);if(end)this.destination.setPosition(end.x,end.y);}
+      const end=route.at(-1);
+      if(end)this.destination.setPosition(end.x,end.y).setVisible(true);
       window.dispatchEvent(new CustomEvent('town-route-status',{detail:false}));
     };
     const fallback=()=>setTimeout(()=>{if(id===this.routeRequest&&this.routePending)complete(findWalkingPath(start,target,obstacles,bounds));},0);
@@ -344,8 +347,29 @@ export class ShopScene extends Phaser.Scene {
       this.routeWorker.postMessage({id,start,target,obstacles,bounds});
     }catch{fallback();}
   }
+  // Place a short row of dots on the actual walking path. Anchoring dots to
+  // the waypoint keeps them fixed on the ground as the player approaches.
+  private drawRoute(){
+    const guide=this.routeGuide;
+    guide.clear().setDepth(this.player.y-1).setVisible(true);
+    let {x,y}=this.player;
+    let remaining=20;
+    for(const point of this.route){
+      const dx=point.x-x,dy=point.y-y;
+      const length=Math.hypot(dx,dy);
+      for(let d=length%18;d<length&&remaining>0;d+=18){
+        if(d<9)continue;
+        const px=x+dx*d/length,py=y+dy*d/length;
+        guide.fillStyle(0x102b42,.8).fillCircle(px,py,3.5);
+        guide.fillStyle(0xffdf87).fillCircle(px,py,2);
+        remaining--;
+      }
+      if(!remaining)break;
+      x=point.x;y=point.y;
+    }
+  }
   private cancelRoute(){
-    this.routeRequest++;this.route=[];this.destination?.setVisible(false);
+    this.routeRequest++;this.route=[];this.destination?.setVisible(false);this.routeGuide?.setVisible(false);
     // A worker executing synchronous pathfinding cannot process a cancel message.
     if(this.routePending){this.routeWorker?.terminate();this.routeWorker=null;}
     if(this.routePending){this.routePending=false;window.dispatchEvent(new CustomEvent('town-route-status',{detail:false}));}
@@ -360,9 +384,25 @@ export class ShopScene extends Phaser.Scene {
       camera.setZoom(zoom.x,zoom.y);
       camera.setBounds(0,0,townSize.width,townSize.height);
       if(this.player){
-        camera.startFollow(this.player,false,.18,.18);
-        // 導入中は下部の会話枠に主人公が隠れない位置へ寄せる。
-        camera.setFollowOffset(0,height*(useGame.getState().openingActive?-.2:.18)/zoom.y);
+        const state=useGame.getState();
+        if(state.openingActive){
+          const door=openingDoor(),step=openingIndex(state);
+          // Hold the player above the dialogue, then pan up to the actual shop.
+          const progress=step===0?.6:step===1?.98:.72;
+          const pan=(this.player.x-door.x)*progress;
+          const x=step===0?Phaser.Math.Clamp(pan,-width*.33/zoom.x,width*.33/zoom.x):pan;
+          // Account for the real dialogue height, including large type and landscape.
+          const dialogueHeight=document.querySelector('.opening-dialogue')?.getBoundingClientRect().height??0;
+          const playerLimit=height*.5-(dialogueHeight+44)/this.scale.zoom;
+          const ideal=(this.player.y-door.y)*progress+38;
+          const limit=step===0?Math.max(-height*.23,playerLimit):height*.21;
+          // A landscape phone only has room for one subject above the dialogue.
+          const y=step===1&&height/zoom.y<400
+            ? this.player.y-door.y+148
+            : Math.min(ideal,height*.21/zoom.y,limit/zoom.y);
+          const follow=motionLimited()?1:.09;
+          camera.startFollow(this.player,false,follow,follow,x,y);
+        }else camera.startFollow(this.player,false,.18,.18,0,height*.18/zoom.y);
       }
       return;
     }
@@ -380,7 +420,7 @@ export class ShopScene extends Phaser.Scene {
     this.cameras.main.centerOn(roomView.x+roomView.width/2,roomView.y+roomView.height/2);
   }
   // 会話対象の人物に、文字を使わない吹き出しを表示する。
-  private addConversationMarker(person:Phaser.GameObjects.Container){
+  private addConversationMarker(person:Phaser.GameObjects.Container,beside=false){
     if(person.getData('conversationMarker'))return;
     person.setData('conversationMarker',true);
     const marker=this.add.graphics();
@@ -390,6 +430,8 @@ export class ShopScene extends Phaser.Scene {
     marker.fillStyle(0xfff8de,1).fillTriangle(-4,-64,1,-58,3,-65);
     marker.lineStyle(2,0x35535a,1).lineBetween(-4,-64,1,-58).lineBetween(1,-58,3,-64);
     marker.fillStyle(0x547e7d,1).fillCircle(-6,-72,1.5).fillCircle(0,-72,1.5).fillCircle(6,-72,1.5);
+    // The counter sits directly beneath the mission HUD at the top of the room.
+    if(beside)marker.setPosition(34,40);
     person.add(marker);
   }
   private person(x:number,y:number,kind:PersonKind,name?:string){
@@ -527,10 +569,15 @@ export class ShopScene extends Phaser.Scene {
     const state=useGame.getState(),step=openingIndex(state);
     if(openingLocation(step)!==state.location)return;
     if(this.openingPhase!==step){
+      const camera=this.cameras.main;
+      const pan=this.isTown&&this.openingPhase>=0&&!motionLimited();
+      const {scrollX,scrollY}=camera;
       this.openingPhase=step;this.cancelRoute();this.gesture.reset();this.pendingTarget=null;this.input.keyboard?.resetKeys();
       const spawn=openingSpawn(step);this.player.setPosition(spawn.x,spawn.y);this.player.setDepth(spawn.y);
       this.fitCamera();
-      this.playerSprite.setTexture(`person-player-${step<2?'down':'up'}-0`);
+      // startFollow snaps the scroll. Keep the previous frame for an actual pan.
+      if(pan)camera.setScroll(scrollX,scrollY);
+      this.playerSprite.setTexture(`person-player-${step===0?'down':'up'}-0`);
       this.openingWalk=openingIsWalk(step)?createOpeningWalk(step,spawn,this.solids):null;
       if(step===3)this.playEventSound('arrival');
     }
@@ -602,7 +649,8 @@ export class ShopScene extends Phaser.Scene {
     if(moving)this.walkTime+=delta;else this.walkTime=0;
     if(waypoint&&Math.hypot(this.player.x-waypoint.x,this.player.y-waypoint.y)<.1)this.route.shift();
     if(waypoint&&(dx!==0||dy!==0)&&!moving)this.cancelRoute();
-    if(!this.route.length)this.destination.setVisible(false);
+    if(this.route.length)this.drawRoute();
+    else{this.destination.setVisible(false);this.routeGuide.setVisible(false);}
     this.playerSprite.setTexture(`person-player-${this.facing}-${moving?Math.floor(this.walkTime/105)%4:0}`);
     this.player.setDepth(this.player.y);
     if(this.isTown&&(this.time.now-this.mapTime>350)){this.mapTime=this.time.now;window.dispatchEvent(new CustomEvent('town-position',{detail:{x:this.player.x,y:this.player.y}}));}
@@ -619,6 +667,21 @@ export class ShopScene extends Phaser.Scene {
     if(this.pendingTarget&&(this.isTown?Math.hypot(this.player.x-this.approach(this.pendingTarget).x,this.player.y-this.approach(this.pendingTarget).y)<22:distance(this.pendingTarget)<(this.pendingTarget.kind==='exit'?12:62))){const selected=this.pendingTarget;this.pendingTarget=null;this.cancelRoute();this.interactWith(selected);}
     else if(this.pendingTarget&&!this.route.length&&!this.routePending)this.pendingTarget=null;
     if(action&&target)this.interactWith(target);
+  }
+  // A tap on the speech bubble and a click on its speaker should do the same thing.
+  private targetAt(point:{x:number;y:number}){
+    const targets=this.getTargets();
+    const {x,y}=point;
+    const inside=(t:ShopTarget)=>x>=t.x-5&&x<=t.x+t.w+5&&y>=t.y-5&&y<=t.y+t.h+5;
+    const exit=targets.find(t=>t.kind==='exit'&&inside(t));
+    if(exit)return exit;
+    if(!this.isTown&&!this.isLibrary&&!this.isOfficial){
+      const owner=this.cast.owner;
+      const onBubble=Math.abs(x-owner.x-34)<17&&Math.abs(y-owner.y+32)<15;
+      if(onBubble||(Math.abs(x-owner.x)<24&&y>owner.y-56&&y<owner.y+16))return targets.find(t=>t.kind==='counter');
+    }
+    return targets.find(t=>t.w===32&&t.h===54&&x>=t.x-5&&x<=t.x+t.w+5&&y>=t.y-40&&y<=t.y+t.h+5)
+      ??targets.find(t=>t.kind==='time-records'&&inside(t))??targets.find(inside);
   }
   private getTargets():ShopTarget[]{
     if(this.isLibrary)return [...libraryShelves.map(s=>({...s,y:s.y-42,h:s.h+60,kind:'library-shelf' as const,libraryCategory:s.category,speaker:s.label,shopAfter:false,text:'本棚の資料を読む。'})),{...libraryReadingDesk,x:libraryReadingDesk.x-10,y:libraryReadingDesk.y-36,w:100,h:92,kind:'library-catalogue' as const,libraryCategory:'all' as const,speaker:'閲覧台',shopAfter:false,text:'全パーツの資料を読む。'},{...libraryExit,x:420,y:559,w:120,h:45,kind:'exit' as const,label:'図書館の出口',speaker:'図書館',shopAfter:false,text:'街へ戻る。'}];

@@ -1,3 +1,5 @@
+import {ArrivalCue} from './EventSpotlight';
+import {useDisplay} from './game/preferences';
 import {setOnlineDisplayName} from './game/onlineLeaderboard';
 import {RaceOpponentChoice} from './RaceOpponentChoice';
 import {Library} from './Library';
@@ -39,6 +41,7 @@ const yen=(n:number)=>n.toLocaleString('ja-JP');
 const TrialView=lazy(()=>import('./TrialView'));
 export function App(){
   const game=useGame();
+  const {largeText,reduceMotion}=useDisplay();
   const [started,setStarted]=useState(false);
   useEffect(()=>{
     if(!started)return;
@@ -85,7 +88,7 @@ export function App(){
     };
     window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);
   },[]);
-  return <main>
+  return <main data-large-text={largeText} data-reduce-motion={reduceMotion}>
     <GameAudio/>
     {started&&game.eventReplay&&<button className="event-replay-exit" onClick={game.endEventReplay}>イベントを終了して戻る</button>}
     {!started ? <TitleScreen needsName={!game.playerName} onName={name=>{useGame.getState().setPlayerName(name);void setOnlineDisplayName(name).catch(()=>{});}} onStart={()=>{useGame.getState().startOpening();useGame.getState().resumeTutorial();useGame.getState().resumeKoyaEscort();useGame.getState().resumeTowaEscort();setStarted(true);}}/> : <section className="game-shell" aria-label="ゲーム画面">
@@ -93,6 +96,7 @@ export function App(){
         {game.overlay===null&&<WorldToolbar/>}
         <SaveWarning/>
         {game.openingActive&&<OpeningScene/>}
+        {game.overlay==='arrival'&&<ArrivalCue/>}
         {game.overlay==='escort'&&<KoyaEscort/>}
         {game.overlay==='towa-escort'&&<KoyaEscort towa/>}
         {game.overlay==='podium'&&<PodiumCeremony/>}

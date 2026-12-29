@@ -1,3 +1,4 @@
+import {useDisplay} from './game/preferences';
 import {tutorialActive} from './game/tutorial';
 import {queueOnlineRecord,useOnlineStatus} from './game/onlineLeaderboard';
 import {raceSubmission} from './game/onlineRecords';
@@ -71,8 +72,10 @@ export default function TrialView(){
   const introducing=intro.stage!=='done';
   const introduction=courseIntroduction(circuitId,officialChallenge);
   const [finish,setFinish]=useState(createFinishPresentation);
+  const showSpeed=useDisplay(s=>s.showSpeed);
   const [cameraZoom,setCameraZoom]=useState(defaultRaceZoom);
   const [rendererReady,setRendererReady]=useState(false);
+  const lastFollowZoom=useRef(defaultRaceZoom);
   const overview=cameraZoom===0;
   const [error,setError]=useState('');
   const onlineMessage=useOnlineStatus(s=>s.message);
@@ -81,6 +84,7 @@ export default function TrialView(){
   useEffect(()=>{
     setRendererReady(false);
     skippedRace.current=false;
+    lastFollowZoom.current=defaultRaceZoom;
     const stored=useGame.getState();
     const condition=equippedCondition(equipment,stored.units,stored.selectedUnits);
     setState(createRaceState(equipment,stored.raceSeed,condition,challenge,circuitId,stored.bodyPaint,stored.playerName||undefined));setFinish(createFinishPresentation());setError('');setCameraZoom(defaultRaceZoom);setIntro(raceIntroAt(0));
@@ -100,7 +104,10 @@ export default function TrialView(){
       },setFinish,condition,stored.raceSeed,challenge,circuitId,setIntro,stored.bodyPaint,online?.records??null,!!mob,stored.playerName||undefined);
       const instance=renderer.current;
       const audio=useAudioSettings.getState();instance.setSound(audio.enabled,audio.volume);
-      void instance.ready.then(()=>{if(renderer.current===instance)setRendererReady(true);}).catch(()=>{
+      void instance.ready.then(()=>{if(renderer.current===instance){
+        if(!courseIntroPreview&&useDisplay.getState().skipIntro)instance.skipIntro();
+        setRendererReady(true);
+      }}).catch(()=>{
         if(renderer.current!==instance)return;
         instance.dispose();renderer.current=null;setError('3D表示を開始できませんでした。WebGL対応ブラウザで再試行してください。');setRendererReady(true);
       });}
@@ -122,7 +129,12 @@ export default function TrialView(){
   const start=useCallback(()=>renderer.current?.start(),[]);
   const showRaceResults=useCallback(()=>renderer.current?.showResults(true),[]);
   const skipRace=useCallback(()=>{skippedRace.current=true;setSkipped(true);renderer.current?.skipRace();},[]);
-  const adjustZoom=(delta:number)=>{const next=Math.max(0,Math.min(raceZoomSteps-1,cameraZoom+delta));setCameraZoom(next);renderer.current?.setCameraZoom(next);};
+  const adjustZoom=(delta:number)=>{
+    const next=Math.max(0,Math.min(raceZoomSteps-1,cameraZoom+delta));
+    if(next>0)lastFollowZoom.current=next;
+    setCameraZoom(next);
+    renderer.current?.setCameraZoom(next);
+  };
   useEffect(()=>{
     const handleKey=(event:KeyboardEvent)=>{
       if(courseIntroPreview){if(event.key==='Escape'){event.preventDefault();requestClose();}return;}
@@ -183,7 +195,7 @@ export default function TrialView(){
   }}>
     <header className="race-header"><h2>{exhibition?raceName:officialChallenge?raceName:legendChallenge?'レジェンド挑戦':villainChallenge?'黒岩 豪からの挑戦':circuit.name}<span>{exhibition?`${state.racers.length}台・${online?'オンライン上位装備との対戦':'CPUとの対戦'}`:replay?'公式コース・1台タイムアタック':timeTrial?'一本道・1台タイムアタック':pointToPoint?'一本道・5台レース':`${circuit.lanes}レーン・${circuit.laps}周レース`}</span></h2><nav aria-label="レース操作">
       <AudioControls/>
-      <div className="race-zoom-controls" role="group" aria-label="レース画面の拡大率"><button aria-label="縮小" disabled={introducing||cameraZoom===0} onClick={()=>adjustZoom(-1)}>−</button><output aria-live="polite" aria-label={`ズーム ${cameraZoom+1} / ${raceZoomSteps}`}>{cameraZoom+1}/{raceZoomSteps}</output><button aria-label="拡大" disabled={introducing||cameraZoom===raceZoomSteps-1} onClick={()=>adjustZoom(1)}>＋</button></div>
+      <div className="race-zoom-controls" role="group" aria-label="レース画面の拡大率"><button aria-label="縮小" disabled={introducing||cameraZoom===0} onClick={()=>adjustZoom(-1)}>−</button><button className="race-view-toggle" disabled={introducing} aria-label={overview?'追従視点に戻す':'コース全景に切り替え'} onClick={()=>adjustZoom(overview?lastFollowZoom.current:-cameraZoom)}>{overview?'追従':<>全景<small>{cameraZoom+1}/{raceZoomSteps}</small></>}</button><button aria-label="拡大" disabled={introducing||cameraZoom===raceZoomSteps-1} onClick={()=>adjustZoom(1)}>＋</button></div>
       <button onClick={requestClose}>{courseIntroPreview?'掲示板へ戻る':exhibition?(raceChoice?'相手選択へ':'記録へ'):outdoor?'街へ':officialChallenge||isPracticeCourse(location)?'会場へ':'模型店へ'}</button>
     </nav></header>
     {!courseIntroPreview&&!introducing&&(online?<RaceRanking race={state}/>:replay?<div className="time-trial-target"><span>クリア後・タイムアタック</span><span>{recordEligible?'記録対象：星皇なし':'星皇装着・記録対象外'}</span></div>:timeTrial?<div className="time-trial-target"><span>規定 <strong>{yuunagiTimeLimit.toFixed(2)}秒以内</strong></span><span>{bestTime!==null?`自己ベスト ${(Math.ceil(bestTime*100-1e-7)/100).toFixed(2)}秒`:'初挑戦'}</span><span>{finalQualified?'出場権獲得済み':'クリアで第4大会出場権'}</span></div>:<RaceRanking race={state}/>)}
@@ -199,12 +211,12 @@ export default function TrialView(){
       </section>}
       {!introducing&&!error&&!showTally&&!showResults&&<><div className="race-condition">電池 {batteryLabel(player.equipment.battery,player.performance.batterySeconds+driving.time)} ／ モーター {(motorFactor(player.performance.motorSeconds+driving.time,player.equipment.motor)*100).toFixed(1)}%</div>
         <div className="race-lane">{playerPath.changing?`${playerPath.from+1} → ${playerPath.to+1}`:playerPath.lane+1}コース <span>あなた・{playerPath.changing?'レーンチェンジ中':timeTrial?'タイムアタック':zenith?'天頂決戦':grandprix?'グランプリ決勝':circuitId==='forge'?'最強たちとの試走':'入門マシン'}</span></div>
-        {ready&&!overview&&<div className="race-start-mark" aria-hidden="true">START<span>▼</span></div>}
+        {ready&&!overview&&<div className="race-start-mark" aria-hidden="true">READY</div>}
         {counting&&<div className="race-countdown" aria-label={`スタートまで ${countdownNumber(state)}`} key={countdownNumber(state)}>{countdownNumber(state)}</div>}
         {state.phase==='running'&&(state.time<1||waitingForGo)&&<div className="race-go" aria-hidden="true">GO!</div>}
         {penaltyText&&<div className="race-penalty" role="note">{penaltyText}</div>}
         {recentGoal&&<div className="race-goal-in">GOAL IN! <span>{lastFinisher?.name}</span></div>}
-        <div className="race-timing" aria-label="走行状況">{firstFinisher?<><span>TIME <b>{raceClock(playerTime)}</b></span><span>{timeTrial?'規定':finished?'WINNER':'先着TIME'} <b>{raceClock(timeTrial?yuunagiTimeLimit:officialTime(state,finished?winner!:firstFinisher))}</b></span></>:<><span>POS <b>{ready||counting?'—':position} / {state.racers.length}</b></span><span>{pointToPoint?'残り':'LAP'} <b>{pointToPoint?`${Math.max(0,circuitLength-driving.distance).toFixed(0)}m`:`${Math.min(circuit.laps,Math.floor(driving.distance/circuitLength)+1)} / ${circuit.laps}`}</b></span><span>TIME <b>{raceClock(playerTime)}</b></span><span className="race-speed"><b>{(driving.speed*3.6).toFixed(1)}</b> km/h</span></>}</div>
+        <div className="race-timing" aria-label="走行状況">{firstFinisher?<><span>TIME <b>{raceClock(playerTime)}</b></span><span>{timeTrial?'規定':finished?'WINNER':'先着TIME'} <b>{raceClock(timeTrial?yuunagiTimeLimit:officialTime(state,finished?winner!:firstFinisher))}</b></span></>:<><span>POS <b>{ready||counting?'—':position} / {state.racers.length}</b></span><span>{pointToPoint?'残り':'LAP'} <b>{pointToPoint?`${Math.max(0,circuitLength-driving.distance).toFixed(0)}m`:`${Math.min(circuit.laps,Math.floor(driving.distance/circuitLength)+1)} / ${circuit.laps}`}</b></span><span>TIME <b>{raceClock(playerTime)}</b></span>{showSpeed&&<span className="race-speed"><b>{(driving.speed*3.6).toFixed(1)}</b> km/h</span>}</>}</div>
       </>}
       {showTally&&<section className="race-tally" aria-label="記録集計中"><span>セイラン</span><h3>レース記録を集計中…</h3><p>公式タイムで最終順位を確定します</p></section>}
       {showResults&&<section className="race-results" aria-label="レース最終結果"><p className="result-eyebrow">{officialChallenge?(zenith?'天頂決戦・ゼニス・クラウン':grandprix?'緑川グランプリ決勝会場':location==='stadium-9'?'星空公式レース会場':'若葉公式レース会場'):shop.name}</p><h3>{officialChallenge?raceName:circuit.name} <span>レース結果</span></h3>

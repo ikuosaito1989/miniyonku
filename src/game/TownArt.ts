@@ -93,6 +93,19 @@ export function paintTownGround(c:CanvasRenderingContext2D,chunkX=0,chunkWidth=t
  for(let y=Math.floor(chunkY/18)*18;y<chunkBottom+18;y+=18)for(let x=firstTuftX;x<chunkEnd+17;x+=17){const n=noise(x,y);if(n%5>2)continue;const xx=x+n%5,yy=y+(n>>>4)%5;
   r(xx,yy+2,3+n%3,1,'#617d52');r(xx+1,yy,1,2+n%2,'#a0af77');r(xx+3,yy-1,1,2,'#8da66d');if(n%13===0)r(xx+1,yy+4,2,1,'#bdbe87');
  }
+ // Low clumps of clover and buttercups, drawn before paths and pavements.
+ for(let y=Math.floor((chunkY-32)/57)*57;y<chunkBottom+12;y+=57){
+  for(let x=Math.floor((chunkX-32)/64)*64;x<chunkEnd+12;x+=64){
+   const n=noise(x,y,345);
+   if(n%5>1)continue;
+   const cx=x+n%38,cy=y+(n>>>7)%34;
+   for(let i=0;i<7;i++){
+    const seed=noise(cx,cy,i),u=cx+seed%25,v=cy+(seed>>>6)%14;
+    r(u,v+3,7,3,'#55764d');r(u+1,v,3,4,'#96b06b');r(u+4,v+1,4,3,'#aec17d');
+    if(i%3===0){r(u+2,v-2,4,4,n%2?'#eccc68':'#f2e8c4');r(u+3,v-1,2,2,'#e3a451');}
+   }
+  }
+ }
  // Stepped stone shore, reeds and broken reflections.
  for(let y=Math.floor(chunkY/8)*8;y<chunkBottom+8;y+=8){const shore=townSize.width-210+Math.round(Math.sin(y/90)*12/2)*2;r(shore-24,y,40,8,'#87926c');r(shore-12,y,25,8,'#b4ab7c');r(shore-3,y,13,8,'#546c68');r(shore+5,y,townSize.width-shore-5,8,'#427e91');r(shore+12,y,townSize.width-shore-12,3,'#5798a6');
   for(let x=shore+25;x<townSize.width;x+=37){const n=noise(x,y);r(x+n%11,y+4,14+n%9,1,'#8ec3be');r(x+7,y+6,8,1,'#2e677f');if(n%9===0){r(shore-13,y-3,2,10,'#486c53');r(shore-10,y-5,1,11,'#9aa372');}}
@@ -119,12 +132,11 @@ export function paintTownGround(c:CanvasRenderingContext2D,chunkX=0,chunkWidth=t
   r(x,y,w,3,'#c8c2a0');r(x,y+3,w,1,'#e0d3a5');if(trimLeft)r(x,y+4,2,h-8,'#c8c39c');if(trimRight)r(x+w-3,y+4,3,h-8,'#8e9988');r(x,y+h-4,w,1,'#a7a995');r(x,y+h-3,w,3,'#77877f');
   for(let yy=aligned(y+12,chunkY,22);yy<Math.min(y+h-12,chunkBottom);yy+=22){if(trimLeft){r(x+5,yy,2,8,'#30454b');r(x+6,yy+1,1,6,'#abb1a3');}if(trimRight){r(x+w-8,yy,2,8,'#30454b');r(x+w-7,yy+1,1,6,'#abb1a3');}}
  };
- // Paved urban blocks fill the gaps between streets; green is reserved for the central park.
+ // Leave the grass texture intact. Only the park gets its own ground cover.
  for(let row=0;row<townRoads.horizontal.length-1;row++)for(let col=0;col<townRoads.vertical.length-1;col++){
   const x0=townRoads.vertical[col]+82,y0=townRoads.horizontal[row]+82,x1=townRoads.vertical[col+1]-82,y1=townRoads.horizontal[row+1]-82;
   if(x1<chunkX||x0>chunkEnd||y1<chunkY||y0>chunkBottom)continue;
-  const park=col===2&&row===2;r(x0,y0,x1-x0,y1-y0,park?'#718c66':['#879b77','#91a183','#83977a'][(row+col)%3]);
-  if(park){
+  if(col===2&&row===2){
    r(x0+18,y0+18,x1-x0-36,y1-y0-36,'#68845f');r(x0+18,y0+18,x1-x0-36,22,'#c3b99a');r(x0+18,y1-40,x1-x0-36,22,'#c3b99a');r(x0+18,y0+18,22,y1-y0-36,'#c3b99a');r(x1-40,y0+18,22,y1-y0-36,'#c3b99a');
    for(let yy=y0+48;yy<y1-48;yy+=32)for(let xx=x0+48;xx<x1-48;xx+=38){const n=noise(xx,yy,701);r(xx,yy,28,20,n%2?'#64815d':'#718e65');r(xx+4,yy+5,17,2,n%3?'#83a071':'#bdc17e');if(n%5===0)r(xx+13,yy+2,3,4,'#d7b684');}
    const px=x0+244,py=y0+128;r(px-12,py-10,170,116,'#847c63');r(px-7,py-6,160,108,'#c0b48e');r(px,py,146,96,'#4a7c85');r(px+5,py+4,136,84,'#69a0a0');
@@ -138,10 +150,10 @@ export function paintTownGround(c:CanvasRenderingContext2D,chunkX=0,chunkWidth=t
   const x=Math.min(a.x,b.x)-width/2,y=Math.min(a.y,b.y)-width/2,w=Math.abs(a.x-b.x)+width,h=Math.abs(a.y-b.y)+width;
   if(x+w>chunkX&&x<chunkEnd&&y+h>chunkY&&y<chunkBottom)paving(x,y,w,h);
  }
- for(const section of townMainRoads.vertical){const {x,from,to}=section;if(x+110<chunkX||x-110>chunkEnd||to<chunkY||from>chunkBottom)continue;road(x-70,from,140,to-from,true,true,'v');for(let y=aligned(from+16,chunkY,30);y<Math.min(to-16,chunkBottom);y+=30){r(x-2,y,4,13,'#c9bd8d');r(x-1,y,1,11,'#e4d5a5');for(const xx of [x-70,x+63]){r(xx,y,7,1,'#6e8279');r(xx,y+1,7,1,'#d8cfaa');}}
+ for(const section of townMainRoads.vertical){const {x,from,to}=section;if(x+118<chunkX||x-118>chunkEnd||to<chunkY||from>chunkBottom)continue;road(x-70,from,140,to-from,true,true,'v');for(let y=aligned(from+16,chunkY,30);y<Math.min(to-16,chunkBottom);y+=30){r(x-2,y,4,13,'#c9bd8d');r(x-1,y,1,11,'#e4d5a5');for(const xx of [x-70,x+63]){r(xx,y,7,1,'#6e8279');r(xx,y+1,7,1,'#d8cfaa');}}
   for(let y=aligned(from+90,chunkY,210);y<Math.min(to-30,chunkBottom);y+=210){r(x+53,y,9,17,'#3d535a');for(let i=0;i<4;i++)r(x+54,y+2+i*4,7,1,'#85958e');}
  }
- for(const section of townMainRoads.horizontal){const {y,from:roadStart,to:roadEnd}=section;if(y+70<chunkY||y-70>chunkBottom)continue;const start=Math.max(roadStart,chunkX),end=Math.min(roadEnd,chunkEnd);if(end>start)road(roadStart,y-70,roadEnd-roadStart,140,true,true,'h');const firstMarker=80+Math.ceil((Math.max(80,chunkX-13)-80)/30)*30;for(let x=firstMarker;x<Math.min(roadEnd,chunkEnd);x+=30){r(x,y-2,13,4,'#c9bd8d');r(x,y-2,12,1,'#e2d3a2');for(const yy of [y-70,y+63])r(x,yy,1,7,'#70847d');}}
+ for(const section of townMainRoads.horizontal){const {y,from:roadStart,to:roadEnd}=section;if(y+118<chunkY||y-118>chunkBottom)continue;const start=Math.max(roadStart,chunkX),end=Math.min(roadEnd,chunkEnd);if(end>start)road(roadStart,y-70,roadEnd-roadStart,140,true,true,'h');const firstMarker=80+Math.ceil((Math.max(80,chunkX-13)-80)/30)*30;for(let x=firstMarker;x<Math.min(roadEnd,chunkEnd);x+=30){r(x,y-2,13,4,'#c9bd8d');r(x,y-2,12,1,'#e2d3a2');for(const yy of [y-70,y+63])r(x,yy,1,7,'#70847d');}}
  for(const v of townMainRoads.vertical)for(const h of townMainRoads.horizontal){const {x}=v,{y}=h;if(y<v.from||y>v.to||x<h.from||x>h.to||y+64<chunkY||y-64>chunkBottom)continue;r(x-53,y-53,106,106,'#667377');for(let i=0;i<5;i++){r(x-44+i*19,y-64,9,30,'#d8d1b0');r(x-44+i*19,y+34,9,30,'#d8d1b0');}p.ellipse(x+29,y+20,9,7,'#485e64');p.ellipse(x+29,y+19,8,6,'#879188');for(let i=0;i<3;i++)r(x+24,y+16+i*3,10,1,'#596f70');}
  for(const v of townVenues){
   const cx=townEntranceX(v),cy=v.entrance==='south'?v.y+v.h+30:v.y-30,roadY=townMainRoads.horizontal.filter(r=>cx>=r.from&&cx<=r.to).reduce((a,b)=>Math.abs(b.y-cy)<Math.abs(a.y-cy)?b:a).y;
@@ -159,6 +171,19 @@ export function paintTownGround(c:CanvasRenderingContext2D,chunkX=0,chunkWidth=t
   paving(b.x-12,y+2,b.w+24,62);
   for(const px of [b.x-3,b.x+b.w-17]){r(px,y+20,14,13,'#486c4d');r(px+1,y+19,12,2,'#9caf72');for(let j=0;j<4;j++){const flower=px+2+j*3;r(flower,y+17+(j%2)*2,2,3,j%2?'#cf9390':'#e1ca7d');r(flower,y+21,2,4,'#577b50');}}
  }
+ // Dappled cast shadows anchor the buildings without changing the walkable space.
+ for(const block of [...townBlocks,...townVenues]){
+  if('kind' in block&&block.kind==='outdoor')continue;
+  const {x,y,w,h}=block;
+  if(x+w+60<chunkX||x>chunkEnd||y+h+34<chunkY||y>chunkBottom)continue;
+  c.save();clipRoads(x,y,w+60,h+34);
+  for(const depth of [1,.6,.22]){
+   const dx=Math.round(depth*48),dy=Math.round(depth*26);
+   p.poly([[x,y+h-4],[x+w-5,y+h-4],[x+w-5,y+8],[x+w+dx,y+dy+8],
+     [x+w+dx,y+h+dy],[x+dx,y+h+dy]],'#132f4020');
+  }
+  c.restore();
+ }
  // Planting is concentrated inside the pocket park, keeping street lots and sidewalks clear.
  for(let i=0;i<240;i++){const x=townPlaza.x+35+noise(i,1)%620,y=townPlaza.y+28+noise(i,2)%440;if(y<chunkY||y>chunkBottom||townVenues.some(v=>x>v.x-35&&x<v.x+v.w+35&&y>v.y-75&&y<v.y+v.h+70))continue;
   r(x,y,1,6,'#496f50');r(x-2,y+2,2,1,'#a4b87d');r(x+1,y+3,2,1,'#7e9d64');r(x-1,y-2,3,1,i%3?'#d4c18c':'#cd9e99');r(x-2,y-1,5,1,i%3?'#e7d7a4':'#e1b7af');r(x,y-1,1,1,'#f2df9d');
@@ -173,7 +198,7 @@ export function drawTown(scene:Phaser.Scene,progress:WorldProgress){
  const updateGround=()=>{
   const view=scene.cameras.main.worldView,margin=1024;
   for(let y=0;y<townSize.height;y+=2048)for(let x=0;x<townSize.width;x+=2048){
-   const width=Math.min(2048,townSize.width-x),height=Math.min(2048,townSize.height-y),key=`midorikawa-ground-20-${x}-${y}`;
+   const width=Math.min(2048,townSize.width-x),height=Math.min(2048,townSize.height-y),key=`midorikawa-ground-21-${x}-${y}`;
    const near=x<view.right+margin&&x+width>view.left-margin&&y<view.bottom+margin&&y+height>view.top-margin;
    if(near&&!active.has(key)){
     if(!scene.textures.exists(key)){

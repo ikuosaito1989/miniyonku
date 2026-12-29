@@ -1,3 +1,4 @@
+import {motionLimited} from './game/preferences';
 import { useEffect, useRef, useState } from 'react';
 import garage from './assets/title/garage.svg';
 import machine from './assets/title/seiran-machine.webp';
@@ -9,7 +10,7 @@ export function TitleScreen({ onStart,needsName,onName }: { onStart: () => void;
   const start=()=>{
     if(starting.current||naming)return;
     starting.current=true;setBurst(true);
-    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced=motionLimited();
     timer.current=setTimeout(()=>{timer.current=null;starting.current=false;setBurst(false);if(needsName)setNaming(true);else onStart();},reduced?0:650);
   };
   const startButton = useRef<HTMLButtonElement>(null);

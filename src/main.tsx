@@ -6,6 +6,7 @@ import { SeiranLoading } from './WorldTransitionLoading';
 import { initializeSave, playWithoutSave } from './game/persistence';
 import './style.css';
 import './mobile.css';
+import './pit.css';
 const root=createRoot(document.getElementById('root')!);
 function renderGame(){root.render(<React.StrictMode><App /></React.StrictMode>);}
 async function start(){

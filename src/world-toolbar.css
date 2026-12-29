@@ -1,9 +1,36 @@
-.world-toolbar.world-toolbar-collapsible{display:block;inset:0 auto auto 0;height:auto;width:auto;padding:calc(8px + env(safe-area-inset-top,0px)) 0 0 max(8px,env(safe-area-inset-left));background:transparent;pointer-events:none}
-.world-menu{position:relative;width:max-content;max-width:calc(100vw - 16px);pointer-events:auto}
-.world-menu>summary{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:44px;min-height:44px;padding:0 10px;border:1px solid #b4c6b8;border-radius:3px;background:#132b38b8;color:#f5eccf;font:bold 20px monospace;text-shadow:1px 1px #101b35;cursor:pointer;list-style:none;touch-action:manipulation}
-.world-menu>summary::-webkit-details-marker{display:none}.world-menu>summary:focus-visible{outline:2px solid #ffe57b;outline-offset:2px}
-.world-menu-panel{position:absolute;top:calc(100% + 6px);left:0;box-sizing:border-box;width:min(600px,calc(100vw - 16px));display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;align-items:center;padding:7px;background:#132b3848;border:1px solid #b4c6b880;box-shadow:0 4px 14px #07182044}
-.world-menu-panel .game-settings-open{position:relative;inset:auto}.world-menu-panel .audio-floating{position:relative;inset:auto}.world-menu-panel .mission-hud{position:static;transform:none;width:100%;min-width:0;max-height:none}.world-menu-panel .library-room-guide{padding:0 5px}
-.world-menu-panel .game-settings-open,.world-menu-panel .audio-controls summary{min-height:44px}
-.world-menu-panel .game-settings-open,.world-menu-panel .audio-floating{background:#132b38b8}.world-toolbar .world-menu-panel .mission-hud{background:#23394dcc}
-@media(max-width:600px){.world-menu-panel{width:min(420px,calc(100vw - 16px))}.world-menu-panel .mission-hud small{display:block}.world-menu-panel .mission-hud strong{font-size:11px}.world-menu-panel .library-room-guide span{display:none}}
+.world-toolbar.pit-toolbar {
+  display:flex;height:auto;gap:8px;padding: max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 0 max(8px,env(safe-area-inset-left));align-items:flex-start;
+  font-family:system-ui,sans-serif;
+}
+.pit-actions{margin-left:auto;display:flex;flex-shrink:0}
+.pit-toolbar .pit-actions,.pit-toolbar .mission-hud,.pit-toolbar .pit-library{
+  border-radius:9px;border:1px solid #b6ddeeaa;box-shadow:0 2px 0 #0b1b2dc4,0 4px 10px #05122645,inset 0 1px #ffffff36;
+  background:linear-gradient(140deg,#193d55f7,#0a2034f5);color:#f2f9ff;
+}
+.pit-actions button,.pit-toolbar .pit-library{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  font:700 11px/1.2 system-ui,sans-serif;min-width:51px;min-height:51px;padding:4px 6px;
+}
+.pit-actions button{background:none;color:inherit;border:none}
+.pit-actions button+button{border-left:1px solid #91c4dc4d}
+.pit-actions .pit-icon{color:#b7ebff}
+.pit-actions [aria-checked=false] .pit-icon,.pit-toolbar .mission-hud .pit-icon{color:#ffda77}
+.pit-toolbar .mission-hud{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:9px;min-height:53px;width:fit-content;max-width:380px;text-align:left;align-items:center;padding:7px 13px}
+.pit-toolbar .mission-hud .pit-icon{grid-column:1;grid-row:1/3}
+.pit-toolbar .mission-hud small,.pit-toolbar .mission-hud strong{grid-column:2;display:block;white-space:normal}
+.pit-toolbar .mission-hud small{font:700 10px/1.2 system-ui;color:#ffd66b}
+.pit-toolbar .mission-hud strong{color:#fff;font:700 13px/1.35 system-ui}
+.pit-toolbar .mission-hud>span{display:none}
+.pit-toolbar .pit-library{flex-direction:row;gap:7px;padding:8px}
+.pit-toolbar button:focus-visible{outline:3px solid #ffd86b}
+.pit-toolbar button:active{background:#1e5c80}
+@media(max-width:600px){
+ .pit-toolbar .mission-hud{padding:6px 8px;gap:3px;width:auto}
+ .pit-toolbar .mission-hud .pit-icon,.pit-toolbar .pit-library span{display:none}
+ .pit-toolbar .mission-hud strong{font-size:11px}
+ .pit-actions button{min-width:45px;padding:3px;font-size:10px}
+}
+@media(max-height:480px){
+ .pit-toolbar .mission-hud{min-height:44px;padding:4px 9px}
+ .pit-actions button{min-height:44px;flex-direction:row;gap:5px;padding:4px 9px}
+}

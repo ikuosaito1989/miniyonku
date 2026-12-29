@@ -1,3 +1,4 @@
+import {wagonDetail} from './WagonDetail';
 import {machineSurfaceDetails} from './MachineSurfaceDetail';
 import {machineFineDetails} from './MachineFineDetail';
 import {finishMachineMaterials} from './modelFinish';
@@ -101,7 +102,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     :[[-.128,.035,.012],[-.116,w*.85,.016],[-.08,w,.02],[0,w,.021],[.08,w*.97,.018],[.117,w*.83,.014],[.132,.026,.009]];
   if(!isChampion&&!isKazami&&!isHino&&!isTowa&&!isKoya&&!isKuroiwa){
     const body=isMob
-      ?new THREE.Mesh(new RoundedBoxGeometry(.112,.035,.24,2,.0025),new THREE.MeshPhongMaterial({color,shininess:12}))
+      ?new THREE.Mesh(new RoundedBoxGeometry(.112,.035,.24,3,.005),new THREE.MeshPhongMaterial({color,shininess:12}))
       :isStarter
       ?lowWedgeShell([[-.137,.043,.045,.053,.067],[-.119,.064,.045,.056,.071],[-.092,.074,.045,.057,.072],[-.065,.071,.045,.056,.07],[-.02,.064,.045,.054,.067],[.035,.061,.045,.053,.065],[.077,.057,.045,.052,.062],[.105,.047,.045,.051,.06],[.132,.027,.046,.05,.057],[.145,.004,.048,.05,.053]],color)
       :shell(sections,color,boxy);
@@ -109,7 +110,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
     body.name='body-shell';car.add(body);
     const rear=design.cabinRear,front=design.cabinFront,height=design.cabinHeight;
     const canopy=isMob
-      ?new THREE.Mesh(new RoundedBoxGeometry(.099,.046,.142,2,.002),new THREE.MeshPhongMaterial({color:0x35494e,shininess:18}))
+      ?new THREE.Mesh(new RoundedBoxGeometry(.099,.046,.142,3,.006),new THREE.MeshPhongMaterial({color:0x20384b,shininess:48}))
       :isStarter
       ?lowWedgeShell([[-.091,.004,.067,.071,.072],[-.078,.026,.067,.078,.087],[-.054,.036,.067,.081,.091],[-.018,.037,.067,.081,.091],[.014,.031,.066,.078,.086],[.04,.019,.064,.071,.077],[.051,.002,.063,.066,.067]],0x193b52,52)
       :shell([[rear-.014,.002,.001],[rear,w*.68,height*.72],[rear+.02,w*.7,height],[front-.015,w*.65,height],[front+.022,w*.7,.002],[front+.028,.002,.001]],0x193b52,boxy);
@@ -124,6 +125,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
       const roof=lowWedgeShell([[-.039,.023,.088,.09,.091],[-.025,.026,.088,.091,.092],[.004,.026,.088,.091,.092],[.015,.018,.085,.087,.088]],color,95);roof.name='roof';car.add(roof);
     }
     if(isMob){
+      wagonDetail(car,color);
       const plastic=new THREE.MeshPhongMaterial({color:0x34393a,shininess:2});
       for(const z of [-.124,.124])add(new THREE.BoxGeometry(.115,.012,.009),plastic,0,.05,z).name='mob-kei-plastic-bumper';
       add(new THREE.BoxGeometry(.028,.012,.002),new THREE.MeshPhongMaterial({color:0xe9cd58,shininess:5}),0,.06,.13).name='mob-kei-yellow-plate';
@@ -164,7 +166,7 @@ export function buildMachineModel(racerColor:number,equipment:Equipment,appearan
         add(new THREE.BoxGeometry(.008,.012,.12),frame,side*w*.97,.036,0);
       }
     }
-    add(isStarter?new THREE.BoxGeometry(.036,.006,.003):new THREE.BoxGeometry(.045,.008,.003),isStarter?new THREE.MeshPhongMaterial({color:0x17212a,shininess:35}):frame,0,isStarter?.052:.051,isStarter?.137:.131).name='front-grille';
+    if(!isMob)add(isStarter?new THREE.BoxGeometry(.036,.006,.003):new THREE.BoxGeometry(.045,.008,.003),isStarter?new THREE.MeshPhongMaterial({color:0x17212a,shininess:35}):frame,0,isStarter?.052:.051,isStarter?.137:.131).name='front-grille';
   }else {
     const body=isTowa?buildTowaBody():isKoya?buildKoyaBody():isKuroiwa?buildKuroiwaBody():isHino?buildHinoBody():isKazami?buildKazamiBody():buildSeiranBody();
     if(bodyPaint!==undefined){
