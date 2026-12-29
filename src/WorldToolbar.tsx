@@ -1,21 +1,21 @@
-import {AudioControls} from './GameAudio';
 import {MissionGuide} from './MissionGuide';
 import {useGame} from './game/store';
 import {tutorialActive} from './game/tutorial';
-import {useDismissDetails} from './useDismissDetails';
+import {useAudioSettings} from './game/audioSettings';
+import {PitIcon} from './PitIcon';
 import './world-toolbar.css';
 
 export function WorldToolbar(){
- const {location,nearby,tutorialStage,openSettings,openLibrary}=useGame();
- const menu=useDismissDetails();
- return <div className="world-toolbar world-toolbar-collapsible">
-  <details ref={menu} className="world-menu" onToggle={event=>{if(event.target===event.currentTarget&&!event.currentTarget.open)event.currentTarget.querySelectorAll('details[open]').forEach(item=>{(item as HTMLDetailsElement).open=false;});}}>
-   <summary aria-label="設定・ミッション・音のメニュー"><span aria-hidden="true">☰</span></summary>
-   <div className="world-menu-panel">
-    <button className="game-settings-open" onClick={openSettings}>設定</button>
-    {location==='library'?<div className="library-room-guide"><div><strong>緑川町立図書館</strong><span>{nearby||'本棚をタップして近づくと読めます'}</span></div><button onClick={()=>openLibrary()}>全蔵書</button></div>:!tutorialActive(tutorialStage)&&<MissionGuide/>}
-    <AudioControls floating/>
-   </div>
-  </details>
- </div>;
+  const {location,nearby,tutorialStage,openSettings,openLibrary,openSetting}=useGame();
+  const {enabled,toggle}=useAudioSettings();
+  return <nav className="world-toolbar pit-toolbar" aria-label="ゲームメニュー">
+    {location==='library'
+      ? <button className="pit-library" onClick={()=>openLibrary()}><PitIcon name="book"/>全蔵書<span>{nearby||'緑川町立図書館'}</span></button>
+      : !tutorialActive(tutorialStage)&&<MissionGuide/>}
+    <div className="pit-actions">
+      <button aria-label="マシンのセッティング" onClick={openSetting}><PitIcon name="tool"/>マシン</button>
+      <button aria-label="サウンド" role="switch" aria-checked={enabled} onClick={toggle}><PitIcon name={enabled?'sound':'mute'}/>{enabled?'音 ON':'音 OFF'}</button>
+      <button aria-label="ゲーム設定" onClick={openSettings}><PitIcon name="options"/>設定</button>
+    </div>
+  </nav>;
 }

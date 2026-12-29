@@ -35,18 +35,23 @@ export function WorldTransitionLoading({active,initialLoading=false}:{active:boo
   const [transition,setTransition]=useState<LoadingTransition|null>(null);
   useLayoutEffect(()=>{
     const from=previous.current;previous.current=location;
-    const initial=initialPending.current;initialPending.current=false;
-    if(!active||from===location&&!initial||openingActive&&!initial)return;
+    // StrictMode can clean up and reinstall this effect before the world is ready.
+    const initial=initialPending.current;
+    if(!active||!initial&&(from===location||openingActive)){setTransition(null);return;}
     const startedAt=performance.now();let hideTimer=0,timeout=0;
+    const finish=()=>{
+      initialPending.current=false;
+      setTransition(current=>current?.location===location?null:current);
+    };
     const onReady=(event:Event)=>{
       const readyLocation=(event as CustomEvent<{location:WorldLocation}>).detail?.location;
       if(readyLocation!==location)return;
       window.removeEventListener('miniyonku:world-ready',onReady);
       window.clearTimeout(timeout);
-      hideTimer=window.setTimeout(()=>setTransition(current=>current?.location===location?null:current),Math.max(0,650-(performance.now()-startedAt)));
+      hideTimer=window.setTimeout(finish,Math.max(0,650-(performance.now()-startedAt)));
     };
     window.addEventListener('miniyonku:world-ready',onReady);
-    timeout=window.setTimeout(()=>{window.removeEventListener('miniyonku:world-ready',onReady);setTransition(current=>current?.location===location?null:current);},12000);
+    timeout=window.setTimeout(()=>{window.removeEventListener('miniyonku:world-ready',onReady);finish();},12000);
     setTransition({location,startedAt});
     return()=>{window.removeEventListener('miniyonku:world-ready',onReady);window.clearTimeout(hideTimer);window.clearTimeout(timeout);};
   },[location,openingActive,active]);

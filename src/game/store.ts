@@ -93,7 +93,7 @@ export interface GameState extends Wallet {
 }
 function cupKind(s:GameState){return s.location==='stadium-7'?'zenith' as const:s.location==='stadium-10'?'final' as const:s.location==='stadium-9'?'technical' as const:'wakaba' as const;}
 function activeCup(s:GameState){return s.location==='stadium-7'?s.zenithCup:s.location==='stadium-10'?s.finalCup:s.location==='stadium-9'?s.technicalCup:s.wakabaCup;}
-function activeRound(s:GameState):OfficialRound{return s.location==='stadium-7'?'zenith':s.location==='stadium-10'?'final':s.location==='stadium-9'?'technical':s.wakabaCup.results.length?'dirt':'speed';}
+export function activeRound(s:GameState):OfficialRound{return s.location==='stadium-7'?'zenith':s.location==='stadium-10'?'final':s.location==='stadium-9'?'technical':s.wakabaCup.results.length?'dirt':'speed';}
 function updateCup(s:GameState,cup:CupProgress){
  const updated=cupProgression(s.location==='stadium-5'?cup:s.wakabaCup,s.location==='stadium-9'?cup:s.technicalCup,s.thirdOfficialQualified,s.location==='stadium-10'?cup:s.finalCup,s.location==='stadium-7'?cup:s.zenithCup);
  return {...updated,gameOver:s.gameOver||updated.gameOver};

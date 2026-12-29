@@ -1,3 +1,5 @@
+import {runningSurfaceMap,GravelSpray} from './trackFinish';
+import {motionLimited} from './preferences';
 import {isMasterCourse} from '../data/masterCourses';
 import {buildStartMarshal} from './StartMarshal';
 import {withMobRivals} from './mobRace';
@@ -76,7 +78,8 @@ export class TrialRenderer {
   private intro=raceIntroAt(0);
   private introLastTime=0;
   private resetIntroClock=()=>{this.introLastTime=0;};
-  private reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private reducedMotion=motionLimited();
+  private gravel?:GravelSpray;
 
   constructor(private host: HTMLElement, private equipment: Equipment, private report: (state: RaceState) => void, private reportFinish:(state:FinishPresentation)=>void, private condition:MachineCondition=freshCondition, private seed=0x5eed,private challenge:RaceChallenge=false,private circuitId:CircuitId='leaf',private reportIntro:(intro:RaceIntro)=>void=()=>{},private bodyPaint:number|null=null,onlineRecords:OnlineRecord[]|null=null,mobRace=false,private playerName?:string) {
     this.track=getCircuitTrack(circuitId);
@@ -219,31 +222,42 @@ export class TrialRenderer {
   }
   private buildTrack(){
     const {circuit,circuitLength,sampleLanePath}=this.track;
+    const finish=runningSurfaceMap();
+    this.textures.push(finish);
+    const repeats=Math.max(1,Math.round(circuitLength/.96));
     const wallTint=new THREE.Color(),surfaceTint=new THREE.Color(),samples=courseRenderSamples(this.track);
     for(let lane=0;lane<circuit.lanes;lane++){
-      const vertices:number[]=[],indices:number[]=[],colors:number[]=[];
+      const vertices:number[]=[],indices:number[]=[],colors:number[]=[],uv:number[]=[];
       for(let row=0;row<samples.length;row++){
         const i=samples[row];
         const p=sampleLanePath(i/circuit.samples*circuitLength,lane);
         const surface=this.track.surfaceAt(i/circuit.samples*circuitLength);
-        surfaceTint.setHex(surface.roughness===0?pavedCourseColors.white:surface.roughness>.8?0xd2b47a:0xad8d61).multiplyScalar(.88+.12*Math.sin(i*13.7+lane*4.1)**2);
+        if(surface.roughness>0&&!this.reducedMotion&&!this.gravel)this.gravel=new GravelSpray(this.scene);
+        surfaceTint.setHex(surface.roughness===0?pavedCourseColors.white:surface.roughness>.8?0xd2b47a:0xad8d61).multiplyScalar(surface.roughness===0?1:.95+.05*Math.sin(i*13.7+lane*4.1)**2);
         for(const fraction of [-1,-.8,0,.8,1]){
           const offset=fraction*circuit.laneWidth/2,height=.0025*Math.abs(fraction)**2;
           vertices.push(p.x+p.sideX*offset+p.upX*height,p.y+p.sideY*offset+p.upY*height,p.z+p.sideZ*offset+p.upZ*height);
+          uv.push((surface.roughness===0?.25:.75)+fraction*.243,i/circuit.samples*repeats);
           colors.push(surfaceTint.r,surfaceTint.g,surfaceTint.b);
         }
         if(row<samples.length-1&&!this.track.isJumpGap((i+samples[row+1])/2/circuit.samples*circuitLength)){for(let col=0;col<4;col++){const a=row*5+col;indices.push(a,a+1,a+5,a+1,a+6,a+5);}}
       }
       const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.setIndex(indices);geometry.computeVertexNormals();
-      if(circuit.surface.roughness>0)geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-      const mesh=this.mesh(geometry,circuit.surface.roughness>0?0xffffff:pavedCourseColors.white);mesh.name=`course-running-surface-${lane}`;mesh.material.vertexColors=circuit.surface.roughness>0;mesh.material.side=THREE.DoubleSide;mesh.material.roughness=circuit.surface.roughness>0?.77:.36;mesh.material.metalness=0;mesh.material.envMapIntensity=.8;mesh.receiveShadow=true;this.scene.add(mesh);
+      geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+      geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+      const mesh=this.mesh(geometry,0xffffff);
+      mesh.name=`course-running-surface-${lane}`;
+      Object.assign(mesh.material,{map:finish,vertexColors:true,side:THREE.DoubleSide,
+        roughness:circuit.surface.roughness>0?.77:.36,metalness:0,envMapIntensity:.8});
+      mesh.receiveShadow=true;this.scene.add(mesh);
       for(const side of [-1,1]){
       const offset=side*circuit.laneWidth/2;
       const vertices:number[]=[],indices:number[]=[],colors:number[]=[];
       for(let row=0;row<samples.length;row++){
         const i=samples[row];
         const distance=i/circuit.samples*circuitLength,p=sampleLanePath(distance,lane);wallTint.setHex(courseRailColorAt(this.track,distance,this.track.startDistance)??pavedCourseColors.white);
-        for(let vertex=0;vertex<7;vertex++)colors.push(wallTint.r,wallTint.g,wallTint.b);
+        for(const shade of [.58,.89,.98,1,.98,.89,.58])
+          colors.push(wallTint.r*shade,wallTint.g*shade,wallTint.b*shade);
         // Six-sided rounded cap, extruded along the unchanged lane geometry.
         for(const [delta,height] of [[-.008,0],[-.008,.048],[-.0057,.0537],[0,.056],[.0057,.0537],[.008,.048],[.008,0]])vertices.push(p.x+p.sideX*(offset+delta)+p.upX*height,p.y+p.sideY*(offset+delta)+p.upY*height,p.z+p.sideZ*(offset+delta)+p.upZ*height);
         if(row<samples.length-1&&!this.track.isJumpGap((i+samples[row+1])/2/circuit.samples*circuitLength)){for(let face=0;face<6;face++){const a=row*7+face;indices.push(a,a+7,a+1,a+1,a+7,a+8);}}
@@ -423,6 +437,9 @@ export class TrialRenderer {
       const grounded=racer.driving.flightY===undefined&&!crashed&&!stopped&&racer.driving.status!=='out';
       animateRunningGear(car,finishTrackDistance(racer,this.finishPresentation),elapsed,direction,p.curvature,grounded);
       if(grounded&&racer.driving.speed>.01){
+        if(this.gravel&&!overview&&racer.driving.status==='running'&&this.track.surfaceAt(racer.driving.distance).roughness>0){
+          this.gravel.emit(racer.id,racer.driving.distance,racer.driving.speed,car.position,this.scratchForward,this.scratchSide,this.scratchUp);
+        }
         const motion=handlingPose(car.userData.handling,racer.driving.speed,p.curvature*this.track.cornerLoad,this.track.surfaceAt(racer.driving.distance).roughness,racer.driving.time,racer.driving.distance,direction);
         // レーン面のローカル軸で揺らすので、バンクやスパイラルでも路面から外れない。
         const lateral=this.reducedMotion?0:motion.lateral;
@@ -449,6 +466,7 @@ export class TrialRenderer {
     }
     this.playerMarker.scale.setScalar(overview?carScale:1);
     this.playerMarker.visible=this.intro.stage==='done'&&!overview;
+    this.gravel?.step(elapsed);
     this.venueAnimation.update(now/1000,this.state.phase,this.reducedMotion);
     this.updateCamera(elapsed);const focus=this.cars.get('player')!.position,right=this.scratchRight.set(1,0,0).applyQuaternion(this.activeCamera.quaternion);
     this.audio.update(this.state,{track:this.track,listener:focus,right});

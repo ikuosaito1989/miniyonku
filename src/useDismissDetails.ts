@@ -8,7 +8,11 @@ export function useDismissDetails(){
    const details=ref.current;
    if(details?.open&&event.target instanceof Node&&!details.contains(event.target))details.open=false;
   };
-  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&ref.current?.open)ref.current.open=false;};
+  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&ref.current?.open){
+    event.preventDefault();event.stopPropagation();
+    ref.current.open=false;
+    ref.current.querySelector('summary')?.focus();
+  }};
   document.addEventListener('pointerdown',dismiss,true);document.addEventListener('keydown',escape,true);
   return()=>{document.removeEventListener('pointerdown',dismiss,true);document.removeEventListener('keydown',escape,true);};
  },[]);

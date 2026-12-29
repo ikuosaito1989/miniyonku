@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Equipment } from '../data/machine';
 import { buildMachineModel } from './MachineModel';
 import { bodyDesign } from '../data/bodies';
+import {inspectionStage} from './inspectionStage';
 import {machinePreviewKey} from './machinePreviewKey';
 
 // レースと同じモデルを使用。描画は装備・角度・サイズ変更時だけ行う。
@@ -27,8 +28,7 @@ export class MachinePreviewRenderer {
     this.renderer.setClearColor(0x1c2931);this.renderer.setPixelRatio(Math.min(devicePixelRatio,compact?1.5:2));
     physicalRenderer(this.renderer);
     this.environment=studioEnvironment(this.renderer);this.scene.environment=this.environment.texture;
-    const stage=new THREE.Mesh(new THREE.CylinderGeometry(.18,.19,.006,64),new THREE.MeshStandardMaterial({color:0x65716f,roughness:.84,metalness:.02}));stage.position.y=-.006;this.scene.add(stage);
-    this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;stage.receiveShadow=true;
+    inspectionStage(this.scene);
     const canvas=this.renderer.domElement;
     canvas.setAttribute('role','img');canvas.setAttribute('aria-label','装着中のマシンの3Dプレビュー');
     canvas.addEventListener('pointerdown',this.pointerDown);canvas.addEventListener('pointermove',this.pointerMove);
@@ -48,11 +48,17 @@ export class MachinePreviewRenderer {
     this.scene.add(this.model);this.render();
   }
   rotate(amount:number){this.yaw+=amount;if(this.model)this.model.rotation.y=this.yaw;this.contact.rotation.z=-this.yaw;if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.render();});}
-  reset(){this.rotate(-this.yaw);}
+  reset(){this.setView(false);this.rotate(-this.yaw);}
+  setView(top:boolean){
+    if(top){this.camera.position.set(0,.8,0);this.camera.up.set(0,0,-1);}
+    else{this.camera.position.set(-.45,.42,.55);this.camera.up.set(0,1,0);}
+    this.camera.lookAt(0,.05,0);
+    this.resize();
+  }
   private render(){this.renderer.render(this.scene,this.camera);}
   private resize=()=>{
     const width=Math.max(1,this.host.clientWidth),height=Math.max(1,this.host.clientHeight),aspect=width/height;
-    const viewHeight=Math.max(.24,.32/aspect);
+    const viewHeight=Math.max(this.camera.up.z===-1?.36:.28,.36/aspect);
     this.camera.left=-viewHeight*aspect/2;this.camera.right=viewHeight*aspect/2;this.camera.top=viewHeight/2;this.camera.bottom=-viewHeight/2;
     this.camera.updateProjectionMatrix();this.renderer.setSize(width,height);this.render();
   };
